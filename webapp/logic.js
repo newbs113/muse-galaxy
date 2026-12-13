@@ -83,10 +83,66 @@
     return hasil;
   }
 
+  /* Gabungkan pesan room dari server dengan pesan lokal yang belum
+     terkonfirmasi server (baru dikirim, POST-nya mungkin belum sampai).
+     Salinan server dari pesan lokal dikenali dari pengirim + isi yang sama
+     dan waktu berdekatan, dicocokkan satu-satu agar brief kembar yang
+     memang dikirim dua kali tidak ikut terhapus. Pesan lokal yang tidak
+     ada di server dipertahankan bila masih baru (<24 jam), berupa lampiran
+     lokal, atau server sedang kosong; yang lebih tua dianggap sudah
+     terhapus di server agar tidak hidup lagi selamanya. */
+  function gabungPesan(pesanLokal, pesanServer, idLampiranLokal, sekarang) {
+    var server = (pesanServer || []).slice();
+    var terpakai = {};
+    var lokalSaja = [];
+    (pesanLokal || []).forEach(function (m) {
+      var cocok = -1;
+      for (var i = 0; i < server.length; i++) {
+        if (terpakai[i]) continue;
+        var s = server[i];
+        if (s.sender === m.sender && s.text === m.text &&
+            (!s.createdAt || !m.createdAt || Math.abs(s.createdAt - m.createdAt) <= 600000)) {
+          cocok = i; break;
+        }
+      }
+      if (cocok >= 0) {
+        terpakai[cocok] = true;
+        // Pertahankan objek lokal untuk lampiran agar pratinjau berkas
+        // di perangkat ini tidak hilang tertimpa salinan server.
+        if (idLampiranLokal && idLampiranLokal[m.id]) server[cocok] = m;
+      } else if (!server.length || (idLampiranLokal && idLampiranLokal[m.id]) ||
+                 !m.createdAt || (sekarang || Date.now()) - m.createdAt < 86400000) {
+        lokalSaja.push(m);
+      }
+    });
+    return server.concat(lokalSaja)
+      .sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); })
+      .slice(-300);
+  }
+  /* Tanda tangan data hasil sinkron: berubah hanya bila pesan/quest
+     benar-benar berubah, agar auto-refresh tidak me-render ulang
+     (dan me-restart animasi/scroll) saat tidak ada yang baru. */
+  function tandaSinkron(quests, pesan) {
+    var q = (quests || []).map(function (x) {
+      return [x.id, x.slotId, x.judul, x.deskripsi, x.pemberi, x.prioritas, x.status, x.dibuat, x.diubah].join("~");
+    }).sort().join("|");
+    var p = (pesan || []).map(function (m) {
+      return [m.id, m.sender, m.role, m.kind, m.text, m.createdAt].join("~");
+    }).join("|");
+    return q + "#" + p;
+  }
+  /* Jeda percobaan ulang auto-refresh setelah gagal berurutan (detik):
+     naik ke 30 lalu mentok 60, tidak pernah lebih cepat dari interval. */
+  function jedaGagal(gagalBerturut, intervalDetik) {
+    var dasar = 15 * Math.pow(2, Math.max(1, gagalBerturut || 1));
+    return Math.min(60, Math.max(intervalDetik || 10, dasar));
+  }
+
   var api = { AWAL_POLLING: AWAL_POLLING, AWAL_SUARA: AWAL_SUARA, STATUS: STATUS, PRIORITAS: PRIORITAS,
     parsePesan: parsePesan, bungkusSaya: bungkusSaya, bungkusLampiran: bungkusLampiran,
     judulDariBrief: judulDariBrief, statusBerikut: statusBerikut, encodeQuest: encodeQuest,
-    adalahQuest: adalahQuest, decodeQuest: decodeQuest, hitungSuara: hitungSuara, potong: potong };
+    adalahQuest: adalahQuest, decodeQuest: decodeQuest, hitungSuara: hitungSuara, potong: potong,
+    gabungPesan: gabungPesan, tandaSinkron: tandaSinkron, jedaGagal: jedaGagal };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.MuseLogic = api;
 })(typeof window !== "undefined" ? window : globalThis);

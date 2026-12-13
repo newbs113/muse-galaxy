@@ -94,6 +94,7 @@
         </div>
         <div id="room-menu" class="room-menu kartu tersembunyi"></div>
         <div id="room-pesan" class="room-pesan"></div>
+        <button id="btn-pesan-baru" class="btn pesan-baru tersembunyi">↓ Pesan baru</button>
         <div class="composer kartu">
           <button id="btn-lampiran" class="btn ikon-btn" title="Lampiran">📎</button>
           <textarea id="composer-teks" rows="1" placeholder="Tulis pesan sebagai Joe…"></textarea>
@@ -159,6 +160,15 @@
           <button id="btn-server-putus" class="btn">Putuskan</button>
         </div>
         <p id="hasil-server" class="redup"></p>
+        <h3>Auto-refresh dari Server</h3>
+        <p class="redup">Brief, chat Muse Talk, dan update quest/tindakan agent dimuat otomatis dari server, jadi kamu tidak perlu menekan Sinkron manual. Polling dijeda saat jendela tidak terlihat.</p>
+        <div class="segment" id="seg-autorefresh">
+          <button data-nilai="aktif">Aktif</button><button data-nilai="mati">Mati</button>
+        </div>
+        <h3>Interval Auto-refresh</h3>
+        <div class="segment" id="seg-interval">
+          <button data-nilai="5">5 detik</button><button data-nilai="10">10 detik</button><button data-nilai="30">30 detik</button>
+        </div>
       </div>
       <div class="kartu">
         <h3>Tentang</h3>

@@ -47,6 +47,10 @@ var state = {
   server: muat("server", { url: "", token: "" }),
   lampiranLokal: {}
 };
+/* Auto-refresh dari server: default aktif tiap 10 detik. Pengaturan lama
+   yang belum punya field ini dimigrasikan ke default tersebut. */
+if (state.pengaturan.autoRefresh !== false) state.pengaturan.autoRefresh = true;
+if ([5, 10, 30].indexOf(state.pengaturan.intervalRefresh) < 0) state.pengaturan.intervalRefresh = 10;
 function teks() { return TEKS[state.pengaturan.bahasa] || TEKS.id; }
 function slotById(id) { return state.slots.find(function (s) { return s.id === id; }); }
 function warnaSlot(s) { return s.warna || WARNA[Math.abs(hash(s.id)) % WARNA.length]; }
@@ -83,17 +87,66 @@ function statusServerUI(ok, pesan) {
   var el = $("status-server");
   el.textContent = pesan; el.classList.toggle("ok", !!ok);
 }
+function jamDetik(ts) {
+  var d = new Date(ts || Date.now());
+  return jam(ts) + "." + String(d.getSeconds()).padStart(2, "0");
+}
+/* Keadaan mesin auto-refresh: satu permintaan berjalan pada satu waktu,
+   timer berikutnya dijadwalkan setelah permintaan selesai (bukan
+   setInterval) agar tidak pernah tumpang-tindih. */
+var sinkron = { berjalan: false, timer: null, gagalBerturut: 0,
+  terakhirBerhasil: 0, terakhirMulai: 0, tandaTerakhir: "", pesanBaru: 0 };
+function statusTerhubungUI() {
+  var host = state.server.url.replace(/^https?:\/\//, "");
+  var auto = state.pengaturan.autoRefresh
+    ? "Auto-refresh aktif tiap " + state.pengaturan.intervalRefresh + " dtk"
+    : "Auto-refresh mati";
+  var terakhir = sinkron.terakhirBerhasil
+    ? " • terakhir " + jamDetik(sinkron.terakhirBerhasil) : "";
+  statusServerUI(true, "Terhubung ✓ " + host + " • " + auto + terakhir);
+}
+function jadwalkanAutoRefresh(jedaDetik) {
+  clearTimeout(sinkron.timer); sinkron.timer = null;
+  if (!state.pengaturan.autoRefresh || !serverSiap() || document.hidden) return;
+  var jeda = jedaDetik != null ? jedaDetik : state.pengaturan.intervalRefresh;
+  sinkron.timer = setTimeout(function () {
+    muatDariServer({ senyap: true, auto: true });
+  }, jeda * 1000);
+}
+function sinkronSegera() {
+  /* Dipanggil saat jendela fokus/visible lagi atau pindah tab penting.
+     Dihormati hanya bila auto-refresh aktif, dan dilewati bila baru saja
+     sinkron agar fokus+visible yang berurutan tidak dobel. */
+  if (!state.pengaturan.autoRefresh || !serverSiap() || document.hidden) return;
+  if (sinkron.berjalan) return;
+  if (Date.now() - sinkron.terakhirMulai < 3000) { jadwalkanAutoRefresh(); return; }
+  clearTimeout(sinkron.timer); sinkron.timer = null;
+  muatDariServer({ senyap: true, auto: true });
+}
 function kirimPesanServer(sender, role, kind, text) {
   if (!serverSiap()) return Promise.resolve(null);
   return api("POST", "/api/messages", { sender: sender, role: role, kind: kind, text: text })
     .catch(function (e) { toast("Gagal kirim ke server: " + e.message); return null; });
 }
-function muatDariServer() {
-  if (!serverSiap()) { toast("Atur URL + token server dulu di Pengaturan."); return Promise.resolve(false); }
+/* muatDariServer() manual menampilkan toast; mode senyap dipakai
+   auto-refresh agar tidak mengganggu. Hasil gabungan hanya di-render
+   ulang bila tanda datanya berubah. */
+function muatDariServer(opsi) {
+  opsi = opsi || {};
+  if (!serverSiap()) {
+    if (!opsi.senyap) toast("Atur URL + token server dulu di Pengaturan.");
+    return Promise.resolve(false);
+  }
+  if (sinkron.berjalan) return Promise.resolve(false);
+  sinkron.berjalan = true;
+  sinkron.terakhirMulai = Date.now();
+  clearTimeout(sinkron.timer); sinkron.timer = null;
   return api("GET", "/api/messages").then(function (j) {
     var dariServer = j.messages || [];
     var terhapus = {};
     state.questTerhapus.forEach(function (id) { terhapus[id] = true; });
+    var questLama = {};
+    state.quests.forEach(function (q) { questLama[q.id] = q; });
     var questMap = {};
     state.quests.forEach(function (q) { if (!terhapus[q.id]) questMap[q.id] = q; });
     var pesanRoom = [];
@@ -103,17 +156,78 @@ function muatDariServer() {
         if (q && !terhapus[q.id] && (!questMap[q.id] || q.diubah > questMap[q.id].diubah)) questMap[q.id] = q;
       } else pesanRoom.push(m);
     });
-    state.quests = Object.values(questMap).sort(function (a, b) { return b.dibuat - a.dibuat; });
-    if (pesanRoom.length) state.pesan = pesanRoom;
-    simpanSemua(); renderSemua();
-    statusServerUI(true, "Terhubung ✓ " + state.server.url.replace(/^https?:\/\//, ""));
-    toast("Data dimuat dari server.");
+    var questsBaru = Object.values(questMap).sort(function (a, b) { return b.dibuat - a.dibuat; });
+    /* Pesan lokal yang belum terkonfirmasi server jangan hilang tertimpa. */
+    var pesanBaru = L.gabungPesan(state.pesan, pesanRoom, state.lampiranLokal, Date.now());
+    var tanda = L.tandaSinkron(questsBaru, pesanBaru);
+    var berubah = tanda !== sinkron.tandaTerakhir &&
+      tanda !== L.tandaSinkron(state.quests, state.pesan);
+    sinkron.tandaTerakhir = tanda;
+    sinkron.gagalBerturut = 0;
+    sinkron.terakhirBerhasil = Date.now();
+    if (berubah) {
+      var idPesanLama = {};
+      state.pesan.forEach(function (m) { idPesanLama[m.id] = true; });
+      /* Gema pesan sendiri dari server tidak dihitung pesan baru. */
+      var jumlahPesanBaru = pesanBaru.filter(function (m) {
+        return !idPesanLama[m.id] && m.sender !== state.pengaturan.namaSaya;
+      }).length;
+      /* Cerminkan tindakan agent ke penanda slot: quest aktif yang baru/
+         berubah menyalakan "bekerja", quest yang masuk Review/Selesai
+         mematikannya bila tidak ada quest aktif lain untuk slot itu. */
+      var slotBerubah = false;
+      questsBaru.forEach(function (q) {
+        var lama = questLama[q.id];
+        if (lama && lama.status === q.status && lama.diubah === q.diubah) return;
+        var s = slotById(q.slotId); if (!s) return;
+        if (q.status === "Antre" || q.status === "Dikerjakan") {
+          if (!s.bekerja) { s.bekerja = true; slotBerubah = true; }
+        } else if (s.bekerja && !questsBaru.some(function (x) {
+          return x.slotId === s.id && (x.status === "Antre" || x.status === "Dikerjakan");
+        })) { s.bekerja = false; slotBerubah = true; }
+      });
+      var room = $("room-pesan");
+      var dekatBawah = room.scrollHeight - room.scrollTop - room.clientHeight < 120;
+      state.quests = questsBaru;
+      state.pesan = pesanBaru;
+      simpanSemua();
+      /* Render seperlunya saja: composer tidak disentuh, jadi ketikan
+         dan fokus pengguna aman. */
+      renderQuest(); renderRoom(); renderMonitor(); dataOffice();
+      if (slotBerubah) renderSlot();
+      if (jumlahPesanBaru > 0) {
+        if (tabAktif === "talk" && dekatBawah) {
+          sinkron.pesanBaru = 0; perbaruiIndikatorPesanBaru(); gulirRoom();
+        } else {
+          sinkron.pesanBaru += jumlahPesanBaru; perbaruiIndikatorPesanBaru();
+        }
+      }
+    }
+    statusTerhubungUI();
+    if (!opsi.senyap) toast("Data dimuat dari server.");
+    sinkron.berjalan = false;
+    jadwalkanAutoRefresh();
     return true;
   }).catch(function (e) {
-    statusServerUI(false, "Server gagal: " + e.message);
-    toast("Gagal memuat dari server: " + e.message);
+    sinkron.gagalBerturut++;
+    sinkron.berjalan = false;
+    if (opsi.senyap) {
+      /* Tanpa toast berulang: cukup status sidebar + backoff. */
+      statusServerUI(false, "Server gagal: " + e.message +
+        (state.pengaturan.autoRefresh ? " • coba lagi otomatis" : ""));
+    } else {
+      statusServerUI(false, "Server gagal: " + e.message);
+      toast("Gagal memuat dari server: " + e.message);
+    }
+    jadwalkanAutoRefresh(L.jedaGagal(sinkron.gagalBerturut, state.pengaturan.intervalRefresh));
     return false;
   });
+}
+function perbaruiIndikatorPesanBaru() {
+  var btn = $("btn-pesan-baru");
+  if (!btn) return;
+  btn.classList.toggle("tersembunyi", sinkron.pesanBaru <= 0);
+  btn.textContent = "↓ " + sinkron.pesanBaru + " pesan baru";
 }
 
 /* ---------- Navigasi tab ---------- */
@@ -127,8 +241,21 @@ function pindahTab(nama) {
     s.classList.toggle("aktif", s.id === "tab-" + nama);
   });
   if (nama === "office") mulaiOffice(); else window.MuseOffice.berhenti();
-  if (nama === "talk") { renderRoom(); gulirRoom(); }
+  if (nama === "talk") {
+    renderRoom(); gulirRoom();
+    sinkron.pesanBaru = 0; perbaruiIndikatorPesanBaru();
+  }
+  /* Tab yang menampilkan data server langsung disegarkan, tanpa
+     menunggu interval berikutnya. */
+  if (["talk", "quest", "monitor", "office"].indexOf(nama) >= 0) sinkronSegera();
 }
+document.addEventListener("visibilitychange", function () {
+  if (document.hidden) {
+    /* Jeda polling saat jendela tidak terlihat agar hemat. */
+    clearTimeout(sinkron.timer); sinkron.timer = null;
+  } else sinkronSegera();
+});
+window.addEventListener("focus", sinkronSegera);
 document.querySelectorAll("#nav button").forEach(function (b) {
   b.addEventListener("click", function () { pindahTab(b.dataset.tab); });
 });
@@ -490,6 +617,16 @@ $("btn-kirim").addEventListener("click", function () {
 $("composer-teks").addEventListener("keydown", function (e) {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("btn-kirim").click(); }
 });
+$("btn-pesan-baru").addEventListener("click", function () {
+  sinkron.pesanBaru = 0; perbaruiIndikatorPesanBaru(); gulirRoom();
+});
+$("room-pesan").addEventListener("scroll", function () {
+  var el = $("room-pesan");
+  if (sinkron.pesanBaru > 0 &&
+      el.scrollHeight - el.scrollTop - el.clientHeight < 120) {
+    sinkron.pesanBaru = 0; perbaruiIndikatorPesanBaru();
+  }
+});
 $("btn-talk-kembali").addEventListener("click", function () { pindahTab("akun"); });
 $("btn-talk-menu").addEventListener("click", function () {
   var menu = $("room-menu");
@@ -638,7 +775,9 @@ function terapkanPengaturan() {
     latar.style.backgroundImage = 'url("' + wp + '")';
   } else latar.style.backgroundImage = "";
   [["seg-bahasa", state.pengaturan.bahasa], ["seg-tampilan", state.pengaturan.tampilan],
-   ["seg-tema", state.pengaturan.tema]].forEach(function (pasangan) {
+   ["seg-tema", state.pengaturan.tema],
+   ["seg-autorefresh", state.pengaturan.autoRefresh ? "aktif" : "mati"],
+   ["seg-interval", String(state.pengaturan.intervalRefresh)]].forEach(function (pasangan) {
     $(pasangan[0]).querySelectorAll("button").forEach(function (b) {
       b.classList.toggle("aktif", b.dataset.nilai === pasangan[1]);
     });
@@ -667,6 +806,29 @@ function renderWallpaper() {
     });
   });
 });
+$("seg-autorefresh").querySelectorAll("button").forEach(function (b) {
+  b.addEventListener("click", function () {
+    state.pengaturan.autoRefresh = b.dataset.nilai === "aktif";
+    simpanSemua(); terapkanPengaturan();
+    if (state.pengaturan.autoRefresh) {
+      toast("Auto-refresh aktif tiap " + state.pengaturan.intervalRefresh + " detik.");
+      sinkron.terakhirMulai = 0; sinkronSegera();
+    } else {
+      clearTimeout(sinkron.timer); sinkron.timer = null;
+      if (serverSiap() && sinkron.terakhirBerhasil) statusTerhubungUI();
+      toast("Auto-refresh dimatikan. Gunakan tombol Sinkron manual.");
+    }
+  });
+});
+$("seg-interval").querySelectorAll("button").forEach(function (b) {
+  b.addEventListener("click", function () {
+    state.pengaturan.intervalRefresh = parseInt(b.dataset.nilai, 10) || 10;
+    simpanSemua(); terapkanPengaturan();
+    if (serverSiap() && sinkron.terakhirBerhasil) statusTerhubungUI();
+    jadwalkanAutoRefresh();
+    toast("Interval auto-refresh: " + state.pengaturan.intervalRefresh + " detik.");
+  });
+});
 $("btn-wallpaper-gradien").addEventListener("click", function () {
   state.pengaturan.wallpaper = "gradien"; simpanSemua(); terapkanPengaturan();
 });
@@ -689,7 +851,7 @@ $("btn-server-simpan").addEventListener("click", function () {
   api("GET", "/health").then(function () { return api("GET", "/api/accounts"); })
     .then(function () {
       $("hasil-server").textContent = "Terhubung ✓ token valid.";
-      statusServerUI(true, "Terhubung ✓ " + state.server.url.replace(/^https?:\/\//, ""));
+      sinkron.gagalBerturut = 0;
       muatDariServer();
     }).catch(function (e) {
       $("hasil-server").textContent = "Gagal: " + e.message + " (server hidup tapi token ditolak bila HTTP 401).";
@@ -697,6 +859,8 @@ $("btn-server-simpan").addEventListener("click", function () {
     });
 });
 $("btn-server-putus").addEventListener("click", function () {
+  clearTimeout(sinkron.timer); sinkron.timer = null;
+  sinkron.gagalBerturut = 0; sinkron.terakhirBerhasil = 0;
   state.server = { url: "", token: "" };
   $("input-url-server").value = ""; $("input-token-server").value = "";
   simpanSemua(); statusServerUI(false, "Server belum diatur");
@@ -716,9 +880,9 @@ $("btn-slot-baru").addEventListener("click", function () { dialogSlot(null); });
 $("btn-broadcast").addEventListener("click", dialogBroadcast);
 $("btn-talk").addEventListener("click", function () { pindahTab("talk"); });
 $("btn-quest-baru").addEventListener("click", function () { dialogQuest(null); });
-$("btn-quest-sync").addEventListener("click", muatDariServer);
+$("btn-quest-sync").addEventListener("click", function () { muatDariServer(); });
 $("btn-quest-hapus-semua").addEventListener("click", dialogHapusSemuaQuest);
-$("btn-monitor-sync").addEventListener("click", muatDariServer);
+$("btn-monitor-sync").addEventListener("click", function () { muatDariServer(); });
 $("filter-agent").addEventListener("change", renderQuest);
 $("filter-status").addEventListener("change", renderQuest);
 
@@ -763,5 +927,6 @@ terapkanPengaturan();
 renderSemua();
 if (serverSiap()) {
   statusServerUI(false, "Menghubungi server…");
-  muatDariServer();
+  /* Muat awal senyap; sesudahnya auto-refresh berkala mengambil alih. */
+  muatDariServer({ senyap: true, auto: true });
 } else statusServerUI(false, "Server belum diatur — mode lokal");
