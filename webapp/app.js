@@ -289,6 +289,9 @@ function muatDariServer(opsi) {
       }
     }
     statusTerhubungUI();
+    /* Katalog Repositories/Skills ikut diperbarui dari server
+       (dibatasi ±60 detik di cekKatalogServer, gagal = diam). */
+    cekKatalogServer(false);
     if (!opsi.senyap) toast("Data dimuat dari server.");
     sinkron.berjalan = false;
     jadwalkanAutoRefresh();
@@ -334,7 +337,10 @@ function pindahTab(nama) {
      menunggu interval berikutnya. */
   if (nama === "agent") { renderAgent(); gulirThreadAgent(); }
   if (nama === "token") renderToken();
-  if (nama === "repositories" || nama === "skills") renderKatalog(nama);
+  if (nama === "repositories" || nama === "skills") {
+    renderKatalog(nama);
+    cekKatalogServer(true);
+  }
   if (["talk", "quest", "monitor", "office", "agent", "token"].indexOf(nama) >= 0) sinkronSegera();
 }
 document.addEventListener("visibilitychange", function () {
@@ -1493,13 +1499,19 @@ $("btn-server-putus").addEventListener("click", function () {
   $("hasil-server").textContent = "Kembali ke mode lokal.";
 });
 
-/* ---------- Katalog Repositories + Skills (v1.7.0) ----------
+/* ---------- Katalog Repositories + Skills (v1.7.0, auto-update v1.7.1) ----------
    Menu katalog bersama: repositories/tool dan skills yang sudah
    terinstall di Omega beserta source-nya, halaman per halaman,
    agar agent lain bisa diperintahkan membuka menu ini lalu
-   menginstall yang dibutuhkan. Data bawaan dari katalog.js
-   (window.MuseKatalog); perubahan Joe tersimpan lokal per menu
-   dan bisa direset ke katalog bawaan Omega. */
+   menginstall yang dibutuhkan.
+   Dua lapisan data (v1.7.1):
+   1. Katalog Omega — dari server sinkron (GET /api/katalog, dikirim
+      penjaga inventaris Omega tiap ada repo/skill baru) atau, bila
+      server belum punya katalog, katalog bundel katalog.js
+      (window.MuseKatalog). Lapisan ini diganti utuh tiap update.
+   2. Entri manual Joe — tambah/edit/hapus dari UI, tersimpan lokal
+      dan SELALU menang atas katalog Omega; penghapusan entri Omega
+      dicatat sebagai tombstone agar tidak muncul lagi tiap update. */
 var KATALOG_PER_HALAMAN = 6;
 var KATALOG_JENIS = {
   repositories: { label: "Repositories", tunggal: "repository" },
@@ -1545,15 +1557,165 @@ function katalogBawaan(jenis) {
   var bawaan = (window.MuseKatalog && window.MuseKatalog[jenis]) || [];
   return katalogBersihkanDaftar(katalogSalin(bawaan)) || [];
 }
-function katalogMuat(jenis) {
-  var tersimpan = katalogBersihkanDaftar(muat("katalog-" + jenis, null));
-  return tersimpan || katalogBawaan(jenis);
+/* Hash sederhana isi katalog untuk mendeteksi perubahan dari server. */
+function katalogHash(teks) {
+  var h = 5381;
+  for (var i = 0; i < teks.length; i++) h = ((h << 5) + h + teks.charCodeAt(i)) >>> 0;
+  return h.toString(36) + "-" + teks.length;
+}
+function katalogBersihkanPaket(k, sumber) {
+  if (!k || typeof k !== "object") return null;
+  var repositories = katalogBersihkanDaftar(k.repositories);
+  var skills = katalogBersihkanDaftar(k.skills);
+  if (!repositories || !skills) return null;
+  return {
+    dibuatPada: typeof k.dibuatPada === "string" ? k.dibuatPada.slice(0, 64) : "",
+    catatan: typeof k.catatan === "string" ? k.catatan.slice(0, 1000) : "",
+    repositories: repositories, skills: skills, sumber: sumber
+  };
+}
+function katalogBundel() {
+  return katalogBersihkanPaket(window.MuseKatalog, "bawaan") ||
+    { dibuatPada: "", catatan: "", repositories: [], skills: [], sumber: "bawaan" };
+}
+/* Katalog Omega aktif: update server terakhir yang tersimpan lokal
+   menang atas bundel, agar update tidak hilang saat app dibuka lagi
+   sebelum sinkron berikutnya. */
+var katalogOmega = katalogBersihkanPaket(muat("katalog-omega", null), "server") ||
+  katalogBundel();
+function katalogManualKosong() { return { tambah: [], ubah: {}, hapus: [] }; }
+function katalogManualBersihkan(m) {
+  var hasil = katalogManualKosong();
+  if (!m || typeof m !== "object") return hasil;
+  hasil.tambah = katalogBersihkanDaftar(m.tambah) || [];
+  if (m.ubah && typeof m.ubah === "object") {
+    Object.keys(m.ubah).forEach(function (id) {
+      var e = katalogBersihkanEntri(m.ubah[id]);
+      if (e) { e.id = id; hasil.ubah[id] = e; }
+    });
+  }
+  if (Array.isArray(m.hapus)) {
+    hasil.hapus = m.hapus.filter(function (id) { return typeof id === "string"; })
+      .slice(0, 1000);
+  }
+  return hasil;
+}
+/* Migrasi v1.7.0: katalog lokal lama (satu daftar campuran) diurai
+   jadi lapisan manual dengan membandingkannya ke katalog bundel —
+   entri baru = tambah, entri berubah = ubah, entri bundel yang
+   hilang = tombstone hapus. Sesudah migrasi kunci lama dibuang. */
+function katalogManualMuat(jenis) {
+  var manual = muat("katalog-manual-" + jenis, null);
+  if (manual) return katalogManualBersihkan(manual);
+  var lama = katalogBersihkanDaftar(muat("katalog-" + jenis, null));
+  var hasil = katalogManualKosong();
+  if (lama) {
+    var bundel = {};
+    katalogBawaan(jenis).forEach(function (e) { bundel[e.id] = e; });
+    var idLama = {};
+    lama.forEach(function (e) {
+      idLama[e.id] = true;
+      if (!bundel[e.id]) hasil.tambah.push(e);
+      else if (JSON.stringify(bundel[e.id]) !== JSON.stringify(e)) hasil.ubah[e.id] = e;
+    });
+    Object.keys(bundel).forEach(function (id) {
+      if (!idLama[id]) hasil.hapus.push(id);
+    });
+    simpan("katalog-manual-" + jenis, hasil);
+    try { localStorage.removeItem("museGalaxy.katalog-" + jenis); } catch (e) {}
+  }
+  return hasil;
+}
+var katalogManual = {
+  repositories: katalogManualMuat("repositories"),
+  skills: katalogManualMuat("skills")
+};
+function simpanKatalogManual(jenis) {
+  simpan("katalog-manual-" + jenis, katalogManual[jenis]);
+}
+/* Gabungan tampil: entri manual Joe di depan, lalu katalog Omega
+   yang tidak ditombstone, dengan edit manual menggantikan aslinya. */
+function katalogGabung(jenis) {
+  var manual = katalogManual[jenis];
+  var hapus = {};
+  manual.hapus.forEach(function (id) { hapus[id] = true; });
+  var dariOmega = (katalogOmega[jenis] || []).filter(function (e) {
+    return !hapus[e.id];
+  }).map(function (e) { return manual.ubah[e.id] || e; });
+  return manual.tambah.concat(dariOmega);
 }
 var katalogData = {
-  repositories: katalogMuat("repositories"),
-  skills: katalogMuat("skills")
+  repositories: katalogGabung("repositories"),
+  skills: katalogGabung("skills")
 };
-function simpanKatalog(jenis) { simpan("katalog-" + jenis, katalogData[jenis]); }
+function katalogSegarkanData() {
+  katalogData.repositories = katalogGabung("repositories");
+  katalogData.skills = katalogGabung("skills");
+}
+function katalogStatusTeks() {
+  var nRepo = katalogOmega.repositories.length;
+  var nSkill = katalogOmega.skills.length;
+  if (katalogOmega.sumber === "server") {
+    var t = Date.parse(katalogOmega.dibuatPada);
+    var kapan = isNaN(t) ? katalogOmega.dibuatPada
+      : new Date(t).toLocaleDateString("id-ID",
+          { day: "numeric", month: "short", year: "numeric" }) +
+        " " + jam(t);
+    return "Katalog Omega diperbarui " + kapan + " • " + nRepo +
+      " repositories • " + nSkill + " skills (auto-update dari server; " +
+      "entri manualmu tetap aman).";
+  }
+  return "Katalog bawaan (belum ada update dari server) • " + nRepo +
+    " repositories • " + nSkill + " skills.";
+}
+/* Ambil katalog terbaru dari server sinkron. Ikut siklus sinkron
+   yang ada (dipanggil sesudah muatDariServer berhasil) dan saat menu
+   katalog dibuka; paling sering tiap ±60 detik (menu dibuka: jeda
+   minimum 15 detik). Server lama/gagal/404 = diam, katalog bundel
+   atau update terakhir tetap dipakai. */
+var katalogCek = { terakhir: 0, berjalan: false };
+function cekKatalogServer(paksa) {
+  if (!serverSiap() || katalogCek.berjalan) return Promise.resolve(false);
+  var jedaMin = paksa ? 15000 : 60000;
+  if (Date.now() - katalogCek.terakhir < jedaMin) return Promise.resolve(false);
+  katalogCek.berjalan = true;
+  katalogCek.terakhir = Date.now();
+  return api("GET", "/api/katalog").then(function (j) {
+    katalogCek.berjalan = false;
+    var baru = katalogBersihkanPaket(j && j.katalog, "server");
+    if (!baru) return false;
+    var hashBaru = katalogHash(JSON.stringify(
+      [baru.dibuatPada, baru.repositories, baru.skills]));
+    var hashLama = katalogHash(JSON.stringify(
+      [katalogOmega.dibuatPada, katalogOmega.repositories, katalogOmega.skills]));
+    if (hashBaru === hashLama && katalogOmega.sumber === "server") return false;
+    /* Jangan mundur ke katalog server yang lebih tua dari update
+       server yang sudah terpasang. */
+    var tBaru = Date.parse(baru.dibuatPada), tLama = Date.parse(katalogOmega.dibuatPada);
+    if (katalogOmega.sumber === "server" && !isNaN(tBaru) && !isNaN(tLama) &&
+        tBaru < tLama) return false;
+    katalogOmega = baru;
+    simpan("katalog-omega", katalogOmega);
+    katalogSegarkanData();
+    ["repositories", "skills"].forEach(function (jenis) {
+      var wadah = $("katalog-" + jenis);
+      if (!wadah || !wadah.querySelector(".katalog-hasil")) return;
+      var fokusCari = document.activeElement &&
+        wadah.contains(document.activeElement) &&
+        document.activeElement.type === "search";
+      if (fokusCari) {
+        /* Jangan rebut fokus ketikan pencarian; hasil + status saja. */
+        var st = wadah.querySelector(".katalog-status");
+        if (st) st.textContent = katalogStatusTeks();
+        renderKatalogHasil(jenis);
+      } else renderKatalog(jenis);
+    });
+    return true;
+  }).catch(function () {
+    katalogCek.berjalan = false;
+    return false;
+  });
+}
 function katalogPerintah(jenis, e) {
   if (e.perintah) return e.perintah;
   return "Tolong install " + KATALOG_JENIS[jenis].tunggal + " " + e.nama +
@@ -1696,8 +1858,9 @@ function renderKatalog(jenis) {
     '<button class="btn utama katalog-tambah">+ Tambah ' + KATALOG_JENIS[jenis].tunggal + "</button>" +
     '<button class="btn katalog-ekspor">Ekspor JSON</button>' +
     '<label class="btn file-label">Impor JSON<input type="file" accept=".json,application/json" class="tersembunyi katalog-impor"></label>' +
-    '<button class="btn katalog-reset">Reset ke katalog bawaan Omega</button>' +
-    "</div></div>" +
+    '<button class="btn katalog-reset">Reset ke katalog Omega</button>' +
+    "</div>" +
+    '<p class="redup katalog-status">' + esc(katalogStatusTeks()) + "</p></div>" +
     '<div class="katalog-hasil"></div>';
   var inputCari = wadah.querySelector(".katalog-cari input");
   inputCari.addEventListener("input", function () {
@@ -1754,12 +1917,20 @@ function dialogKatalog(jenis, entri) {
       perintah: $("kat-perintah").value
     });
     if (!bersih) { toast("Nama dan source wajib diisi."); return; }
-    if (entri) {
-      katalogData[jenis] = katalogData[jenis].map(function (x) {
+    var manual = katalogManual[jenis];
+    if (!entri) manual.tambah.unshift(bersih);
+    else if (manual.tambah.some(function (x) { return x.id === entri.id; })) {
+      manual.tambah = manual.tambah.map(function (x) {
         return x.id === entri.id ? bersih : x;
       });
-    } else katalogData[jenis].unshift(bersih);
-    simpanKatalog(jenis);
+    } else {
+      /* Edit entri katalog Omega = lapisan ubah manual; auto-update
+         berikutnya tidak menimpa edit Joe ini. */
+      manual.ubah[entri.id] = bersih;
+      manual.hapus = manual.hapus.filter(function (id) { return id !== entri.id; });
+    }
+    simpanKatalogManual(jenis);
+    katalogSegarkanData();
     tutupModal();
     renderKatalog(jenis);
     toast(KATALOG_JENIS[jenis].label + ": " + bersih.nama + " tersimpan lokal.");
@@ -1767,13 +1938,20 @@ function dialogKatalog(jenis, entri) {
 }
 function dialogHapusKatalog(jenis, e) {
   bukaModal("<h3>Hapus dari katalog?</h3><p class=\"redup\">Entri <b>" + esc(e.nama) +
-    "</b> dihapus dari katalog lokal perangkat ini. Katalog bawaan Omega bisa dikembalikan lewat tombol reset.</p>" +
+    "</b> dihapus dari katalog perangkat ini dan tidak akan muncul lagi saat katalog Omega ter-update otomatis. Bisa dikembalikan lewat tombol reset.</p>" +
     '<div class="baris-tombol"><button class="btn bahaya" id="kat-hapus-ya">Hapus</button>' +
     '<button class="btn" id="kat-hapus-batal">Batal</button></div>');
   $("kat-hapus-batal").addEventListener("click", tutupModal);
   $("kat-hapus-ya").addEventListener("click", function () {
-    katalogData[jenis] = katalogData[jenis].filter(function (x) { return x.id !== e.id; });
-    simpanKatalog(jenis);
+    var manual = katalogManual[jenis];
+    manual.tambah = manual.tambah.filter(function (x) { return x.id !== e.id; });
+    delete manual.ubah[e.id];
+    /* Tombstone: entri katalog Omega yang dihapus Joe tetap hilang
+       walau katalog server ter-update. */
+    if ((katalogOmega[jenis] || []).some(function (x) { return x.id === e.id; }) &&
+        manual.hapus.indexOf(e.id) < 0) manual.hapus.push(e.id);
+    simpanKatalogManual(jenis);
+    katalogSegarkanData();
     tutupModal();
     renderKatalog(jenis);
     toast(e.nama + " dihapus dari katalog lokal.");
@@ -1781,18 +1959,20 @@ function dialogHapusKatalog(jenis, e) {
 }
 function dialogResetKatalog(jenis) {
   bukaModal("<h3>Reset katalog " + KATALOG_JENIS[jenis].label + "?</h3>" +
-    '<p class="redup">Katalog lokal diganti katalog bawaan Omega (' +
-    katalogBawaan(jenis).length + " item). Tambahan/perubahan lokalmu di menu ini hilang.</p>" +
+    '<p class="redup">Entri manualmu di menu ini (tambahan/edit/hapus) dibersihkan, ' +
+    "katalog kembali persis katalog Omega terkini (" +
+    (katalogOmega[jenis] || []).length + " item).</p>" +
     '<div class="baris-tombol"><button class="btn utama" id="kat-reset-ya">Reset</button>' +
     '<button class="btn" id="kat-reset-batal">Batal</button></div>');
   $("kat-reset-batal").addEventListener("click", tutupModal);
   $("kat-reset-ya").addEventListener("click", function () {
-    katalogData[jenis] = katalogBawaan(jenis);
+    katalogManual[jenis] = katalogManualKosong();
     katalogState[jenis] = { cari: "", kategori: "", halaman: 1 };
-    simpanKatalog(jenis);
+    simpanKatalogManual(jenis);
+    katalogSegarkanData();
     tutupModal();
     renderKatalog(jenis);
-    toast("Katalog " + KATALOG_JENIS[jenis].label + " kembali ke bawaan Omega.");
+    toast("Katalog " + KATALOG_JENIS[jenis].label + " kembali ke katalog Omega.");
   });
 }
 function eksporKatalog(jenis) {
@@ -1818,9 +1998,16 @@ function imporKatalog(jenis, file) {
       toast("File impor tidak valid — harus JSON array entri katalog berisi nama + source.");
       return;
     }
-    katalogData[jenis] = daftar;
+    /* Hasil impor jadi lapisan manual penuh: semua entri Omega
+       ditombstone agar tampilan persis file impor dan tidak berubah
+       oleh auto-update berikutnya (reset untuk kembali). */
+    katalogManual[jenis] = {
+      tambah: daftar, ubah: {},
+      hapus: (katalogOmega[jenis] || []).map(function (x) { return x.id; })
+    };
     katalogState[jenis] = { cari: "", kategori: "", halaman: 1 };
-    simpanKatalog(jenis);
+    simpanKatalogManual(jenis);
+    katalogSegarkanData();
     renderKatalog(jenis);
     toast("Katalog " + KATALOG_JENIS[jenis].label + " diimpor: " + daftar.length + " item.");
   };

@@ -52,9 +52,9 @@ npm run build
 
 Hasilnya ada di folder `windows/dist/`:
 
-- `Muse Galaxy Setup 1.7.0.exe` — installer NSIS (bisa pilih folder
+- `Muse Galaxy Setup 1.7.1.exe` — installer NSIS (bisa pilih folder
   install, membuat shortcut Desktop dan Start Menu).
-- `Muse-Galaxy-Portable-1.7.0.exe` — versi portable, langsung jalan
+- `Muse-Galaxy-Portable-1.7.1.exe` — versi portable, langsung jalan
   tanpa install.
 
 Pilihan lain:
@@ -97,7 +97,12 @@ Catatan:
    (6/halaman) dengan pencarian + filter kategori. Tombol **Salin
    perintah untuk agent** menyalin teks perintah install siap tempel
    ke DM/quest agent lain; entri bisa ditambah/diubah/dihapus lokal,
-   diekspor/diimpor JSON, atau direset ke katalog bawaan Omega.
+   diekspor/diimpor JSON, atau direset ke katalog Omega. Sejak
+   v1.7.1 katalognya **ter-update otomatis**: penjaga inventaris
+   Omega mengirim katalog terbaru ke server sinkron
+   (`GET /api/katalog`, server v2.3) tiap ada repo/skill baru, dan
+   aplikasi mengambilnya saat sinkron/menu katalog dibuka — tanpa
+   perlu install exe baru. Entri manualmu tidak tertimpa update.
 6. **Pengaturan** → isi URL + token server sinkronisasi PythonAnywhere-mu
    agar room dan quest tersinkron dengan aplikasi Android.
 

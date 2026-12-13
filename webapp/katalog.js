@@ -1,9 +1,9 @@
-/* Katalog bawaan Omega (v1.7.0): repositories + skills yang sudah
+/* Katalog bawaan Omega (v1.7.1, fallback offline auto-update): repositories + skills yang sudah
    terinstall di Omega beserta source-nya. Dibuat 2026-12-13 dari
    inventaris nyata: 57 skill sistem di folder /opt/muse/skills
    + custom skill yt_kids_purba, dan repo/tool yang benar-benar
    diinstall/dibuat Omega. Token/kata sandi tidak pernah dicantumkan.
-   Perbarui file ini di rilis berikutnya bila inventaris berubah. */
+   Sejak v1.7.1 katalog hidup dikirim penjaga inventaris Omega ke server (GET /api/katalog) dan app mengambilnya otomatis; file ini hanya fallback bila server belum punya katalog. */
 "use strict";
 window.MuseKatalog = {
  "dibuatPada": "2026-12-13",
@@ -18,7 +18,7 @@ window.MuseKatalog = {
    "source": "https://github.com/newbs113/muse-galaxy",
    "lokasi": "~/workspace/projects/muse-galaxy (staging push: ~/workspace/projects/muse-galaxy-github)",
    "status": "Terinstall di Omega",
-   "versi": "v1.7.0",
+   "versi": "v1.7.1",
    "perintah": "Tolong install repo muse-galaxy dari source https://github.com/newbs113/muse-galaxy (repo privat Joe — clone hanya bila kamu punya akses dari Joe; jangan minta kata sandi/token di chat). Perintah: git clone https://github.com/newbs113/muse-galaxy.git ~/workspace/projects/muse-galaxy lalu baca README.md-nya. Laporkan hasil install-nya."
   },
   {
@@ -42,7 +42,7 @@ window.MuseKatalog = {
    "source": "https://satankun.pythonanywhere.com",
    "lokasi": "PythonAnywhere Joe: /home/satankun/muse-akun-sync/server.py • salinan Omega: ~/workspace/projects/muse-galaxy-server/server.py",
    "status": "Terinstall di Omega (terhubung)",
-   "versi": "Server v2.2",
+   "versi": "Server v2.3",
    "perintah": "Tolong pakai server sinkron Muse Galaxy dari source https://satankun.pythonanywhere.com (server milik Joe di PythonAnywhere; kode salinannya di ~/workspace/projects/muse-galaxy-server/server.py). Jangan pernah meminta/menulis token akses di chat — token hanya lewat penyimpanan aman/connector. Laporkan bila sudah terhubung."
   },
   {
