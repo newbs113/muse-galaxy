@@ -98,8 +98,12 @@ plan plus elemen progressbar — tidak membaca kata sandi, cookie, token
 auth, atau isi chat, dan tidak mengklik Upgrade/Manage/top-up/log out.
 Bila dialog tidak ditemukan, dicoba parse halaman apa adanya lalu
 halaman `https://muse.ai/subscriptions`. Pembacaan antre satu slot
-bergiliran (timeout ±40 detik), berjalan saat aplikasi mulai untuk slot
-yang sudah masuk, saat slot dibuka, berkala ±30 menit, dan lewat tombol
+bergiliran (timeout ±40 detik), berjalan saat aplikasi mulai untuk **semua slot**
+dari sesi login tersimpan di partisinya — tanpa membuka jendela slot,
+termasuk slot yang belum ditandai masuk (usage terbaca = bukti sudah
+login, status dan sesi terpantau diperbarui); slot yang belum pernah
+login menampilkan "Belum login di slot ini". Pemindaian juga berjalan
+berkala ±30 menit dan lewat tombol
 **Baca ulang token** di dashboard.
 
 Dashboard menampilkan per agent: progress persen limit utama terpakai +

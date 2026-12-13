@@ -108,8 +108,11 @@ Catatan:
   lewat server sinkron dan tidak tampil di room Muse Talk.
 - **Menu Token**: dashboard monitoring token per agent, dibaca
   **otomatis** dari usage Muse (Settings > General) tiap slot yang
-  sudah login di aplikasi desktop — tanpa pengisian manual. Pembacaan
-  berjalan saat aplikasi mulai, slot dibuka, tiap ±30 menit, atau lewat
+  sudah login di aplikasi desktop — tanpa pengisian manual dan
+  **tanpa membuka slot**: saat aplikasi mulai semua slot dipindai dari
+  sesi login tersimpan di partisinya, termasuk yang belum ditandai
+  masuk; slot yang belum pernah login menampilkan "Belum login di
+  slot ini". Pembacaan juga berjalan tiap ±30 menit atau lewat
   tombol **Baca ulang token**. Dashboard menampilkan persen limit
   terpakai + sisa, jenis limit, waktu reset, token tambahan, plan bila
   terbaca, dan status pembacaan (Membaca… / Terbaca jam / Gagal:

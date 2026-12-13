@@ -552,7 +552,7 @@ const SKRIP_KUMPUL_USAGE = `(function () {
   var tombolMasuk = false;
   document.querySelectorAll("button,a").forEach(function (el) {
     var t = (el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim();
-    if (/^(sign in|log in|masuk|login)$/i.test(t)) tombolMasuk = true;
+    if (/^(sign in|log in|masuk|login)$/i.test(t) || /^(sign in|log in|masuk) (to|ke) muse/i.test(t)) tombolMasuk = true;
   });
   return { teks: relevan, meter: meter, adaDialog: !!dialog, tombolMasuk: tombolMasuk,
     url: location.href };
@@ -660,7 +660,7 @@ async function bacaUsageSatuSlot(id) {
       return { ok: true, slotId: id, usage, sumber, dibacaPada: Date.now() };
     }
     return { ok: false, slotId: id,
-      alasan: kumpul && kumpul.tombolMasuk ? "belum-login" : "usage-tidak-ditemukan",
+      alasan: kumpul && (kumpul.tombolMasuk || /login|sign-?in|auth/i.test(kumpul.url || "")) ? "belum-login" : "usage-tidak-ditemukan",
       dibacaPada: Date.now() };
   } catch (e) {
     return { ok: false, slotId: id,

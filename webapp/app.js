@@ -1098,7 +1098,7 @@ var membacaToken = {}; // slotId -> true selama pembacaan berjalan/antre
 var bacaTokenSemuaBerjalan = false;
 function alasanTokenTeks(alasan) {
   return {
-    "belum-login": "slot belum login di aplikasi desktop",
+    "belum-login": "Belum login di slot ini",
     "usage-tidak-ditemukan": "usage tidak ditemukan di tampilan muse.ai (mungkin tampilannya berubah)",
     "timeout": "pembacaan melewati batas waktu",
     "gagal-muat": "halaman muse.ai gagal dimuat",
@@ -1150,15 +1150,19 @@ function bacaTokenSlot(s) {
     return false;
   });
 }
-function bacaTokenSemua(hanyaMasuk) {
+/* Pindai SEMUA slot tanpa membuka jendela slot: proses utama membaca
+   usage lewat jendela tersembunyi memakai sesi login tersimpan di
+   partisi tiap slot, termasuk slot yang statusMasuk-nya belum
+   ditandai. Usage yang terbaca membuktikan slot sudah login. */
+function bacaTokenSemua() {
   if (!window.museGalaxy || !window.museGalaxy.bacaUsage) {
     toast("Pembacaan token otomatis hanya tersedia di aplikasi desktop Muse Galaxy.");
     return Promise.resolve(false);
   }
   if (bacaTokenSemuaBerjalan) return Promise.resolve(false);
-  var daftar = state.slots.filter(function (s) { return !hanyaMasuk || s.statusMasuk; });
+  var daftar = state.slots.slice();
   if (!daftar.length) {
-    toast(hanyaMasuk ? "Belum ada slot yang ditandai sudah masuk." : "Belum ada slot agent.");
+    toast("Belum ada slot agent.");
     return Promise.resolve(false);
   }
   bacaTokenSemuaBerjalan = true;
@@ -1178,10 +1182,14 @@ function statusTokenTeks(s) {
   var u = s.usageToken;
   if (u && u.status === "terbaca" && u.dibacaPada) return "Terbaca " + jam(u.dibacaPada);
   if (u && u.status === "gagal") {
+    if (u.alasan === "belum-login") {
+      return "Belum login di slot ini" +
+        (u.dibacaPada ? " (data terakhir terbaca " + jam(u.dibacaPada) + ")" : "");
+    }
     return "Gagal: " + alasanTokenTeks(u.alasan) +
       (u.dibacaPada ? " (data terakhir terbaca " + jam(u.dibacaPada) + ")" : "");
   }
-  return "Belum terbaca — buka slot & pastikan sudah login";
+  return "Belum terbaca — dipindai otomatis dari sesi login tersimpan, tanpa membuka slot";
 }
 function blokTokenResmi(s) {
   var u = s.usageToken;
@@ -1189,7 +1197,7 @@ function blokTokenResmi(s) {
   if (!u || (u.persenTerpakai == null && !u.tambahan)) {
     return '<div class="token-resmi"><p class="redup">' +
       (window.museGalaxy && window.museGalaxy.bacaUsage
-        ? "Usage resmi Muse agent ini belum terbaca. Token dibaca otomatis dari Settings &gt; General slot yang sudah login."
+        ? "Usage resmi Muse agent ini belum terbaca. Token dipindai otomatis dari blok Penggunaan sesi login tersimpan slot ini, tanpa membuka slot."
         : "Pembacaan token otomatis hanya tersedia di aplikasi desktop Muse Galaxy; di web biasa sesi tiap slot tidak bisa dibaca terpisah.") +
       "</p>" + status + "</div>";
   }
@@ -1234,7 +1242,7 @@ function renderToken() {
   var statusEl = $("token-status-server");
   if (statusEl) {
     statusEl.textContent = (window.museGalaxy && window.museGalaxy.bacaUsage
-      ? "Token dibaca otomatis dari usage Muse tiap slot yang sudah login (saat app mulai, slot dibuka, tiap ±30 menit, atau tombol Baca ulang token)."
+      ? "Token dipindai otomatis dari sesi login tersimpan tiap slot, tanpa membuka slot (saat app mulai, tiap ±30 menit, atau tombol Baca ulang token)."
       : "Pembacaan token otomatis hanya tersedia di aplikasi desktop Muse Galaxy.") +
       (serverSiap()
         ? " Server sinkron: terhubung" + (sinkron.terakhirBerhasil
@@ -1450,7 +1458,7 @@ $("btn-quest-hapus-semua").addEventListener("click", dialogHapusSemuaQuest);
 $("btn-monitor-sync").addEventListener("click", function () { muatDariServer(); });
 $("btn-agent-sync").addEventListener("click", function () { muatDariServer(); });
 $("btn-token-sync").addEventListener("click", function () { muatDariServer(); });
-$("btn-token-baca-ulang").addEventListener("click", function () { bacaTokenSemua(false); });
+$("btn-token-baca-ulang").addEventListener("click", function () { bacaTokenSemua(); });
 /* Durasi sesi login berdetak tiap menit: hanya teks sesi yang
    diperbarui, composer dan scroll tidak disentuh. */
 setInterval(function () {
@@ -1521,12 +1529,13 @@ if (window.museGalaxy) {
 }
 terapkanPengaturan();
 renderSemua();
-/* Token dibaca otomatis: saat app mulai untuk slot yang sudah masuk,
-   lalu berkala ±30 menit. Slot dibuka memicu pembacaan dari proses
-   utama; tombol Baca ulang token membaca semua slot. */
+/* Token dibaca otomatis TANPA membuka slot: saat app mulai semua
+   slot dipindai dari sesi login tersimpan di partisinya (termasuk
+   yang belum ditandai masuk), lalu berkala ±30 menit. Tombol Baca
+   ulang token memindai semua slot dengan cara yang sama. */
 if (window.museGalaxy && window.museGalaxy.bacaUsage) {
-  setTimeout(function () { bacaTokenSemua(true); }, 2500);
-  setInterval(function () { bacaTokenSemua(true); }, 30 * 60000);
+  setTimeout(function () { bacaTokenSemua(); }, 2500);
+  setInterval(function () { bacaTokenSemua(); }, 30 * 60000);
 }
 if (serverSiap()) {
   statusServerUI(false, "Menghubungi server…");
