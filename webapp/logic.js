@@ -313,7 +313,7 @@
       " • durasi " + formatDurasi((sekarang || Date.now()) - slot.masukSejak);
   }
 
-  /* Parser usage/token resmi Muse (v1.6.1): teks yang dikumpulkan
+  /* Parser usage/token resmi Muse (v1.6.2): teks yang dikumpulkan
      proses utama dari dialog Settings > General slot yang sudah login
      (atau halaman subscriptions), plus elemen progressbar/meter.
      Muse melaporkan usage terhadap allowance: persen terpakai dari
@@ -325,13 +325,17 @@
     if (!isFinite(v)) return null;
     return Math.round(Math.max(0, Math.min(100, v)) * 10) / 10;
   }
-  function jumlahToken(s) {
-    var cocok = /^([\d][\d.,]*)\s*([KMB])?$/i.exec(String(s || "").trim());
+  /* Satuan jumlah token: Bahasa Indonesia rb=ribu, jt=juta, M=miliar
+     (blok Penggunaan muse.ai menampilkan mis. "sisa 1 M token" =
+     1 miliar); Inggris K/M/B = ribu/juta/miliar. Huruf "M" ambigu,
+     jadi dibedakan dari bahasa segmennya (petunjukIndonesia). */
+  function jumlahToken(s, petunjukIndonesia) {
+    var cocok = /^([\d][\d.,]*)\s*(rb|jt|K|M|B)?$/i.exec(String(s || "").trim());
     if (!cocok) return null;
-    var mentah = cocok[1], akhiran = (cocok[2] || "").toUpperCase();
+    var mentah = cocok[1], akhiran = (cocok[2] || "").toLowerCase();
     var nilai;
     if (akhiran) {
-      /* "1,5B" (ID) dan "1.5B" (EN) sama-sama desimal. */
+      /* "1,5 M" (ID) dan "1.5B" (EN) sama-sama desimal. */
       nilai = parseFloat(mentah.replace(",", "."));
     } else if (/^\d{1,3}([.,]\d{3})+$/.test(mentah)) {
       nilai = parseFloat(mentah.replace(/[.,]/g, ""));
@@ -339,7 +343,11 @@
       nilai = parseFloat(mentah.replace(",", "."));
     }
     if (!isFinite(nilai)) return null;
-    var pengali = akhiran === "K" ? 1e3 : akhiran === "M" ? 1e6 : akhiran === "B" ? 1e9 : 1;
+    var pengali = 1;
+    if (akhiran === "rb" || akhiran === "k") pengali = 1e3;
+    else if (akhiran === "jt") pengali = 1e6;
+    else if (akhiran === "m") pengali = petunjukIndonesia ? 1e9 : 1e6;
+    else if (akhiran === "b") pengali = 1e9;
     return Math.round(nilai * pengali);
   }
   function jenisLimitDari(teks) {
@@ -361,19 +369,34 @@
     /* Token tambahan diproses dan dikeluarkan dulu dari teks, agar
        persennya tidak tertukar dengan persen limit utama. */
     var sisaTeks = asli;
-    var mTambahan = /(additional tokens?|extra tokens?|token tambahan|tambahan token)[^\n]{0,160}/i.exec(asli);
+    /* Segmen token tambahan mencakup baris berikutnya juga, karena
+       keterangan "Tidak pernah kedaluwarsa" ada di baris bawahnya. */
+    var mTambahan = /(additional tokens?|extra tokens?|token tambahan|tambahan token)[^\n]{0,160}(?:\n[^\n]{0,100})?/i.exec(asli);
     if (mTambahan) {
       var segmen = mTambahan[0];
-      var tambahan = { persenTerpakai: null, sisaTeks: null, sisaToken: null };
+      var tambahan = { persenTerpakai: null, sisaTeks: null, sisaToken: null,
+        kedaluwarsa: null };
       var pT = /(\d+(?:[.,]\d+)?)\s*%\s*(?:used|terpakai|digunakan)/i.exec(segmen) ||
         /(?:used|terpakai|digunakan)[^\d%]{0,20}(\d+(?:[.,]\d+)?)\s*%/i.exec(segmen);
       if (pT) tambahan.persenTerpakai = angkaPersen(pT[1]);
-      var sisa = /([\d][\d.,]*\s*[KMB]?)\s*(?:tokens?|token)\s*(?:left|remaining)/i.exec(segmen) ||
-        /(?:sisa|tersisa)\s*([\d][\d.,]*\s*[KMB]?)\s*(?:tokens?|token)/i.exec(segmen) ||
-        /([\d][\d.,]*\s*[KMB]?)\s*(?:tokens?|token)\s*(?:tersisa|sisa)/i.exec(segmen);
+      var sisa = /([\d][\d.,]*\s*(?:rb|jt|[KMB])?)\s*(?:tokens?|token)\s*(?:left|remaining)/i.exec(segmen) ||
+        /(?:sisa|tersisa)\s*([\d][\d.,]*\s*(?:rb|jt|[KMB])?)\s*(?:tokens?|token)/i.exec(segmen) ||
+        /([\d][\d.,]*\s*(?:rb|jt|[KMB])?)\s*(?:tokens?|token)\s*(?:tersisa|sisa)/i.exec(segmen);
       if (sisa) {
-        tambahan.sisaTeks = sisa[1].replace(/\s+/g, "").toUpperCase();
-        tambahan.sisaToken = jumlahToken(sisa[1]);
+        /* Pertahankan satuan aslinya untuk dashboard, mis. "1 M". */
+        tambahan.sisaTeks = sisa[1].replace(/\s+/g, " ").trim()
+          .replace(/\b(rb|jt)$/i, function (x) { return x.toLowerCase(); })
+          .replace(/\b([kmb])$/i, function (x) { return x.toUpperCase(); });
+        tambahan.sisaToken = jumlahToken(sisa[1],
+          /tambahan|digunakan|sisa|tersisa|kedaluwarsa/i.test(segmen));
+      }
+      if (/tidak pernah kedaluwarsa|never expires?/i.test(segmen)) {
+        tambahan.kedaluwarsa = "tidak pernah kedaluwarsa";
+      } else {
+        var mKedaluwarsa = /(?:kedaluwarsa|expires?)\s*(?:pada\s+|on\s+)?([^\n;]{3,40})/i.exec(segmen);
+        if (mKedaluwarsa && /\d/.test(mKedaluwarsa[1])) {
+          tambahan.kedaluwarsa = "kedaluwarsa " + mKedaluwarsa[1].trim();
+        }
       }
       if (tambahan.persenTerpakai != null || tambahan.sisaToken != null) hasil.tambahan = tambahan;
       sisaTeks = asli.slice(0, mTambahan.index) + "\n" +
@@ -383,6 +406,8 @@
     /* Persen limit utama: pola EN + ID, hanya dalam konteks
        limit/usage/token agar persen lain di halaman tidak terbaca. */
     var polaUtama = [
+      /* Blok Penggunaan ID: "Paket gratis  75% digunakan". */
+      /paket\s+(?:gratis|plus|pro|premium|ultimate)\b[^\n%]{0,40}?(\d+(?:[.,]\d+)?)\s*%\s*(?:digunakan|terpakai)/i,
       /(\d+(?:[.,]\d+)?)\s*%\s*(?:of\s+)?(?:the\s+|your\s+)?((?:free\s+)?(?:weekly|monthly|daily)\s+)?(?:limit|allowance)/i,
       /(\d+(?:[.,]\d+)?)\s*%\s*(?:dari\s+)?(?:batas|kuota)\s+((?:mingguan|bulanan|harian)(?:\s+gratis)?)?/i,
       /(?:limit|allowance|usage|batas|kuota|penggunaan)[^\n%]{0,60}?(\d+(?:[.,]\d+)?)\s*%\s*(?:used|terpakai|digunakan)?/i,
@@ -439,14 +464,20 @@
       }
     }
 
-    /* Plan hanya bila teksnya eksplisit, tidak ditebak dari limit. */
-    var mPlan = /(?:current plan|your plan|plan|paket(?:\s+saat ini)?|berlangganan)\s*[:\-]?\s*(free|gratis|plus|pro|premium|ultimate)\b/i.exec(asli) ||
-      /\b(free|plus|pro|premium|ultimate)\s+plan\b/i.exec(asli) ||
-      /paket\s+(gratis|plus|pro|premium|ultimate)\b/i.exec(asli);
-    if (mPlan) {
-      var namaPlan = mPlan[1].toLowerCase();
-      hasil.plan = namaPlan === "gratis" ? "Free" :
-        namaPlan.charAt(0).toUpperCase() + namaPlan.slice(1);
+    /* Plan hanya bila teksnya eksplisit, tidak ditebak dari limit.
+       Tampilan ID "Paket gratis" dipertahankan apa adanya. */
+    var mPaket = /paket\s+(gratis|plus|pro|premium|ultimate)\b/i.exec(asli);
+    if (mPaket) {
+      var namaPaket = mPaket[1].toLowerCase();
+      hasil.plan = "Paket " + (namaPaket === "gratis" ? "gratis" :
+        namaPaket.charAt(0).toUpperCase() + namaPaket.slice(1));
+    } else {
+      var mPlan = /(?:current plan|your plan|plan|berlangganan)\s*[:\-]?\s*(free|plus|pro|premium|ultimate)\b/i.exec(asli) ||
+        /\b(free|plus|pro|premium|ultimate)\s+plan\b/i.exec(asli);
+      if (mPlan) {
+        var namaPlan = mPlan[1].toLowerCase();
+        hasil.plan = namaPlan.charAt(0).toUpperCase() + namaPlan.slice(1);
+      }
     }
 
     if (hasil.persenTerpakai == null && !hasil.tambahan) return null;

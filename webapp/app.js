@@ -1197,20 +1197,34 @@ function blokTokenResmi(s) {
   if (u.persenTerpakai != null) {
     var persen = Math.max(0, Math.min(100, u.persenTerpakai));
     var sisa = Math.round((100 - persen) * 10) / 10;
+    /* Tampilkan blok Penggunaan apa adanya, mis.: "Paket gratis •
+       75% digunakan (sisa 25%)" lalu "Batas mingguan diatur ulang
+       pada 18 Des". */
+    var labelPlan = u.plan
+      ? (/^paket\b/i.test(u.plan) ? esc(u.plan) : "plan " + esc(u.plan)) + " • "
+      : "";
+    var periode = u.jenisLimit
+      ? u.jenisLimit.replace(/^gratis\s+/i, "") : "";
     html += '<div class="token-bar"><div class="token-isi' +
       (persen >= 90 ? " kritis" : persen >= 70 ? " waspada" : "") +
       '" style="width:' + persen + '%"></div></div>' +
-      '<p class="token-angka"><b>' + persen + "% terpakai</b> • sisa " + sisa + "%" +
-      (u.jenisLimit ? " • limit " + esc(u.jenisLimit) : "") +
-      (u.plan ? " • plan " + esc(u.plan) : "") + "</p>" +
-      (u.reset ? '<p class="redup">Reset: ' + esc(u.reset) + "</p>" : "");
+      '<p class="token-angka">' + labelPlan + "<b>" + persen +
+      "% digunakan</b> (sisa " + sisa + "%)" +
+      (!periode && u.jenisLimit ? " • limit " + esc(u.jenisLimit) : "") + "</p>" +
+      (u.reset
+        ? '<p class="redup">' + (periode
+            ? "Batas " + esc(periode) + " diatur ulang pada " + esc(u.reset)
+            : "Reset: " + esc(u.reset)) + "</p>"
+        : (periode ? '<p class="redup">Batas ' + esc(periode) + "</p>" : ""));
   }
   if (u.tambahan) {
     var t = u.tambahan;
-    html += '<p class="redup">Token tambahan: ' +
-      (t.persenTerpakai != null ? t.persenTerpakai + "% terpakai" : "terbaca") +
-      (t.sisaTeks ? " • sisa " + esc(t.sisaTeks) + " token" +
-        (t.sisaToken != null ? " (" + formatAngka(t.sisaToken) + ")" : "") : "") + "</p>";
+    var rincian = [];
+    if (t.sisaTeks) rincian.push("sisa " + esc(t.sisaTeks) + " token");
+    if (t.kedaluwarsa) rincian.push(esc(t.kedaluwarsa));
+    html += '<p class="redup">Token tambahan ' +
+      (t.persenTerpakai != null ? t.persenTerpakai + "% digunakan" : "terbaca") +
+      (rincian.length ? " (" + rincian.join(", ") + ")" : "") + "</p>";
   }
   return html + status + "</div>";
 }

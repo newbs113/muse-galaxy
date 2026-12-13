@@ -52,9 +52,9 @@ npm run build
 
 Hasilnya ada di folder `windows/dist/`:
 
-- `Muse Galaxy Setup 1.6.1.exe` — installer NSIS (bisa pilih folder
+- `Muse Galaxy Setup 1.6.2.exe` — installer NSIS (bisa pilih folder
   install, membuat shortcut Desktop dan Start Menu).
-- `Muse-Galaxy-Portable-1.6.1.exe` — versi portable, langsung jalan
+- `Muse-Galaxy-Portable-1.6.2.exe` — versi portable, langsung jalan
   tanpa install.
 
 Pilihan lain:
@@ -100,7 +100,7 @@ Catatan:
 - Office adalah visualisasi cermin status slot, bukan bukti agent bekerja
   sendiri.
 
-## Menu Agent, Token, dan sesi login (v1.6.0, token otomatis v1.6.1)
+## Menu Agent, Token, dan sesi login (v1.6.0, token otomatis v1.6.1, blok Penggunaan ID v1.6.2)
 
 - **Menu Agent**: daftar semua agent dengan avatar, status (Bekerja /
   Siap / Idle / Belum masuk), dan last seen. Klik agent untuk chat

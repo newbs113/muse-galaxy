@@ -405,7 +405,7 @@ function pantauAvatarSlot(id, win) {
   });
 }
 
-/* ---------- Baca token/usage otomatis per slot (v1.6.1) ----------
+/* ---------- Baca token/usage otomatis per slot (v1.6.2) ----------
    Jendela tersembunyi dengan partisi sesi slot itu sendiri membuka
    muse.ai, membuka dialog Settings > General, dan hanya mengambil
    baris teks yang relevan dengan usage/limit/token/reset/plan plus
@@ -413,7 +413,7 @@ function pantauAvatarSlot(id, win) {
    auth, atau isi chat, dan tidak pernah mengklik Upgrade/Manage/
    purchase/top-up/log out. Bila tampilan muse.ai berubah dan usage
    tidak ditemukan, hasilnya gagal jujur — bukan angka karangan.
-   Pembacaan antre satu slot bergiliran, timeout ±25 detik per slot. */
+   Pembacaan antre satu slot bergiliran, timeout ±40 detik per slot. */
 const antreUsage = [];
 const janjiUsage = new Map(); // slotId -> Promise hasil (dedupe)
 const usageDibatalkan = new Set();
@@ -452,6 +452,50 @@ const SKRIP_KLIK_SETTINGS = `(function () {
   kandidat[0].el.click();
   return { diklik: true, label: kandidat[0].label };
 })()`;
+/* Langkah kedua navigasi: setelah ikon menu rail kiri diklik, menu
+   yang muncul berisi item "Pengaturan"/"Settings" yang harus diklik
+   untuk membuka dialog. Cari item berteks persis itu (terkecil). */
+const SKRIP_KLIK_ITEM_PENGATURAN = `(function () {
+  var terlarang = /upgrade|manage|purchase|buy|top[- ]?up|log ?out|sign ?out|delete|hapus|keluar/i;
+  var cocok = null, luasTerkecil = Infinity;
+  document.querySelectorAll("button,a,[role='menuitem'],[role='button'],li").forEach(function (el) {
+    var teks = (el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim();
+    var label = (el.getAttribute("aria-label") || "").trim();
+    if (!/^(pengaturan|settings)$/i.test(teks) && !/^(pengaturan|settings)$/i.test(label)) return;
+    if (terlarang.test(teks)) return;
+    var r = el.getBoundingClientRect();
+    if (r.width < 8 || r.height < 8) return;
+    var gaya = getComputedStyle(el);
+    if (gaya.display === "none" || gaya.visibility === "hidden") return;
+    var luas = r.width * r.height;
+    if (luas < luasTerkecil) { luasTerkecil = luas; cocok = el; }
+  });
+  if (cocok) { cocok.click(); return true; }
+  return false;
+})()`;
+/* Gulir blok Penggunaan/Usage ke pandangan: bloknya bisa di bawah
+   lipatan dialog Settings > General/Umum. */
+const SKRIP_GULIR_PENGGUNAAN = `(function () {
+  var cocok = null, luasTerkecil = Infinity;
+  document.querySelectorAll("h1,h2,h3,h4,div,span,p").forEach(function (el) {
+    var teks = (el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim();
+    if (!/^(penggunaan|usage)$/i.test(teks)) return;
+    var r = el.getBoundingClientRect();
+    if (r.width < 8 || r.height < 8) return;
+    var luas = r.width * r.height;
+    if (luas < luasTerkecil) { luasTerkecil = luas; cocok = el; }
+  });
+  if (!cocok) return false;
+  try { cocok.scrollIntoView({ block: "center" }); } catch (e) { cocok.scrollIntoView(); }
+  var kini = cocok.parentElement;
+  for (var i = 0; kini && i < 6; i++) {
+    if (kini.scrollHeight > kini.clientHeight + 40) {
+      kini.scrollTop = Math.max(0, cocok.offsetTop - 80);
+    }
+    kini = kini.parentElement;
+  }
+  return true;
+})()`;
 const SKRIP_PANE_GENERAL = `(function () {
   var terlarang = /upgrade|manage|purchase|buy|top[- ]?up|log ?out|sign ?out|delete|hapus|keluar/i;
   var cocok = null;
@@ -472,11 +516,18 @@ const SKRIP_KUMPUL_USAGE = `(function () {
   var dialog = document.querySelector("[role='dialog'],[aria-modal='true']");
   var sumber = dialog || document.body;
   var teksPenuh = (sumber && (sumber.innerText || sumber.textContent)) || "";
-  var kataKunci = /usage|limit|allowance|token|reset|plan|subscription|penggunaan|batas|kuota|paket|berlangganan|terpakai|tambahan/i;
+  var kataKunci = /usage|limit|allowance|token|reset|plan|subscription|penggunaan|batas|kuota|paket|berlangganan|terpakai|digunakan|tambahan|diatur ulang|kedaluwarsa|sisa/i;
   var baris = teksPenuh.split(/\\n+/).map(function (b) { return b.replace(/\\s+/g, " ").trim(); })
     .filter(Boolean);
   var simpan = {};
   baris.forEach(function (b, i) {
+    /* Blok Penggunaan/Usage diambil utuh: judul + 12 baris sesudahnya
+       (Paket gratis, persen digunakan, batas diatur ulang, token
+       tambahan, kedaluwarsa) agar parser menerima blok aslinya. */
+    if (/^(penggunaan|usage)$/i.test(b)) {
+      for (var k = i; k <= Math.min(baris.length - 1, i + 12); k++) simpan[k] = true;
+      return;
+    }
     if (!kataKunci.test(b)) return;
     for (var j = Math.max(0, i - 2); j <= Math.min(baris.length - 1, i + 2); j++) simpan[j] = true;
   });
@@ -530,7 +581,7 @@ function parseHasilKumpul(kumpul) {
   return MuseLogic.parseUsageMuse(kumpul.teks || "", kumpul.meter || []);
 }
 async function bacaUsageSatuSlot(id) {
-  const batasWaktu = Date.now() + 25000;
+  const batasWaktu = Date.now() + 40000;
   let win = null;
   try {
     if (usageDibatalkan.has(id)) return { ok: false, slotId: id, alasan: "dibatalkan" };
@@ -551,29 +602,55 @@ async function bacaUsageSatuSlot(id) {
     await muatHalamanUsage(win, "https://muse.ai", batasWaktu);
     await tidur(2500);
     let kumpul = null, usage = null, sumber = "";
+    /* Navigasi dua langkah: ikon menu rail kiri -> item
+       Pengaturan/Settings -> dialog -> pane Umum/General -> gulir ke
+       blok Penggunaan/Usage. Setiap langkah dicoba lalu teks
+       dikumpulkan; berhenti begitu usage terbaca. Dialog yang sudah
+       terbuka langsung terparse pada percobaan pertama. */
+    const cobaKumpul = async () => {
+      try { await jalankanSkripUsage(win, SKRIP_GULIR_PENGGUNAAN, batasWaktu); } catch (e) { /* belum ada bloknya */ }
+      await tidur(500);
+      kumpul = await jalankanSkripUsage(win, SKRIP_KUMPUL_USAGE, batasWaktu);
+      usage = parseHasilKumpul(kumpul);
+      if (usage) sumber = kumpul.adaDialog ? "settings" : "halaman";
+      return !!usage;
+    };
     try {
-      const klik = await jalankanSkripUsage(win, SKRIP_KLIK_SETTINGS, batasWaktu);
-      if (klik && klik.diklik) {
-        await tidur(1800);
-        try { await jalankanSkripUsage(win, SKRIP_PANE_GENERAL, batasWaktu); } catch (e) { /* pane mungkin sudah General */ }
-        await tidur(1400);
+      for (let langkah = 0; langkah < 4 && !usage; langkah++) {
+        if (await cobaKumpul()) break;
+        if (Date.now() > batasWaktu - 6000) break;
+        let bergerak = false;
+        try {
+          if (await jalankanSkripUsage(win, SKRIP_KLIK_ITEM_PENGATURAN, batasWaktu)) {
+            bergerak = true;
+            await tidur(1800);
+            try { await jalankanSkripUsage(win, SKRIP_PANE_GENERAL, batasWaktu); } catch (e) { /* pane mungkin sudah Umum/General */ }
+            await tidur(1400);
+          }
+        } catch (e) { if (e && e.kodeUsage === "timeout") throw e; }
+        if (!bergerak) {
+          try {
+            const klik = await jalankanSkripUsage(win, SKRIP_KLIK_SETTINGS, batasWaktu);
+            if (klik && klik.diklik) { bergerak = true; await tidur(1800); }
+          } catch (e) { if (e && e.kodeUsage === "timeout") throw e; }
+        }
+        if (!bergerak) {
+          /* Tidak ada yang bisa diklik: beri halaman waktu render
+             (usage mungkin baru muncul), lalu coba kumpul lagi. */
+          await tidur(2000);
+        }
       }
     } catch (e) {
-      if (e && e.kodeUsage === "timeout") throw e;
-      /* Klik settings gagal: lanjut parse halaman apa adanya. */
+      if (e && e.kodeUsage === "timeout" && !usage) throw e;
     }
-    kumpul = await jalankanSkripUsage(win, SKRIP_KUMPUL_USAGE, batasWaktu);
-    usage = parseHasilKumpul(kumpul);
-    if (usage) sumber = kumpul.adaDialog ? "settings" : "halaman";
-    if (!usage && Date.now() < batasWaktu - 4000) {
+    if (!usage && Date.now() < batasWaktu - 6000) {
       /* Cadangan: halaman subscription settings. */
       try {
         await muatHalamanUsage(win, "https://muse.ai/subscriptions", batasWaktu);
         await tidur(2500);
-        const kumpul2 = await jalankanSkripUsage(win, SKRIP_KUMPUL_USAGE, batasWaktu);
-        const usage2 = parseHasilKumpul(kumpul2);
-        if (usage2) { usage = usage2; kumpul = kumpul2; sumber = "subscriptions"; }
-        else if (kumpul2 && kumpul2.tombolMasuk) kumpul = kumpul2;
+        try { await jalankanSkripUsage(win, SKRIP_PANE_GENERAL, batasWaktu); } catch (e) { /* abaikan */ }
+        await tidur(800);
+        if (await cobaKumpul()) sumber = "subscriptions";
       } catch (e) {
         if (e && e.kodeUsage === "timeout" && !usage) throw e;
       }
