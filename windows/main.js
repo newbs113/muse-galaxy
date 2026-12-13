@@ -4,9 +4,10 @@
    persist:slot-<id>, sehingga cookie/sesi login tiap akun terisolasi
    seperti aplikasi Android. Login hanya oleh pengguna di muse.ai. */
 "use strict";
-const { app, BrowserWindow, ipcMain, session, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, nativeImage, session, shell } = require("electron");
 const path = require("path");
 const fs = require("fs");
+const crypto = require("crypto");
 
 function jalurWebapp() {
   // Hasil build: webapp/ di samping main.js. Mode dev dari repo: ../webapp.
@@ -19,6 +20,9 @@ function jalurWebapp() {
 
 let jendelaUtama = null;
 const jendelaSlot = new Map(); // slotId -> BrowserWindow
+const avatarTerakhir = new Map(); // slotId -> hash avatar terakhir yang dikirim
+const pemindaianAvatar = new Set(); // slotId yang sedang dipindai
+const timerAvatar = new Map(); // slotId -> {interval, timeouts:Set}
 
 function buatJendelaUtama() {
   jendelaUtama = new BrowserWindow({
@@ -44,7 +48,11 @@ function buatJendelaUtama() {
 function bukaSlot(slotId, nama) {
   const id = String(slotId || "slot").replace(/[^a-zA-Z0-9_-]/g, "");
   const ada = jendelaSlot.get(id);
-  if (ada && !ada.isDestroyed()) { ada.focus(); return { ok: true, sudahTerbuka: true }; }
+  if (ada && !ada.isDestroyed()) {
+    ada.focus();
+    jadwalkanPindaiAvatar(id, 800);
+    return { ok: true, sudahTerbuka: true };
+  }
   const win = new BrowserWindow({
     width: 1100,
     height: 820,
@@ -68,17 +76,244 @@ function bukaSlot(slotId, nama) {
   });
   win.on("closed", () => jendelaSlot.delete(id));
   jendelaSlot.set(id, win);
+  pantauAvatarSlot(id, win);
   return { ok: true, sudahTerbuka: false };
 }
 
 async function resetSlot(slotId) {
   const id = String(slotId || "slot").replace(/[^a-zA-Z0-9_-]/g, "");
+  avatarTerakhir.delete(id);
   const win = jendelaSlot.get(id);
   if (win && !win.isDestroyed()) win.close();
   const ses = session.fromPartition("persist:slot-" + id);
   await ses.clearStorageData();
   await ses.clearCache();
   return { ok: true };
+}
+
+/* ---------- Avatar slot terintegrasi ----------
+   Membaca kandidat gambar avatar dari halaman muse.ai milik slot yang
+   sudah login (hanya metadata gambar: src/ukuran/atribut penanda), lalu
+   mengunduh gambarnya lewat session partisi slot itu sendiri supaya URL
+   yang butuh cookie sesi tetap bisa diambil. Tidak membaca kata sandi,
+   token, cookie, atau isi chat. Hasilnya diperkecil jadi data URL dan
+   dikirim ke jendela utama untuk disimpan per slot. */
+const SKRIP_PEMINDAI_AVATAR = `(async function () {
+  function meta(el) {
+    var bagian = [];
+    var kini = el;
+    for (var tingkat = 0; kini && tingkat < 4; tingkat++) {
+      ["alt", "title", "aria-label", "id", "data-testid", "role"].forEach(function (a) {
+        var v = kini.getAttribute && kini.getAttribute(a);
+        if (v) bagian.push(v);
+      });
+      if (typeof kini.className === "string" && kini.className) bagian.push(kini.className);
+      kini = kini.parentElement;
+    }
+    var tautan = el.closest && el.closest("a");
+    if (tautan && tautan.getAttribute("href")) bagian.push(tautan.getAttribute("href"));
+    return bagian.join(" ").toLowerCase();
+  }
+  function skorKandidat(el, r, teksMeta) {
+    var skor = 10;
+    if (/avatar|profile|profil|foto-profil|profile-picture|profile_picture/.test(teksMeta)) skor += 60;
+    else if (/account|akun|user|agent|pengguna/.test(teksMeta)) skor += 30;
+    if (/logo|favicon|wallpaper|banner|hero|background|emoji|sticker|badge|thumbnail|preview|attachment|lampiran|upload|screenshot|artifact/.test(teksMeta)) skor -= 90;
+    var rasio = r.width / Math.max(1, r.height);
+    if (rasio > 0.75 && rasio < 1.33) skor += 15;
+    var radius = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+    if (radius >= Math.min(r.width, r.height) * 0.4) skor += 25;
+    if (r.width >= 24 && r.width <= 180 && r.height >= 24 && r.height <= 180) skor += 15;
+    else if (r.width > 260 || r.height > 260) skor -= 25;
+    if (r.top < 220 || r.left < 340) skor += 10;
+    if (el.closest && el.closest("button,a")) skor += 10;
+    return skor;
+  }
+  function terlihat(el, r) {
+    if (r.width < 16 || r.height < 16 || r.width > 420 || r.height > 420) return false;
+    if (r.bottom < 0 || r.right < 0 || r.top > innerHeight + 80 || r.left > innerWidth + 80) return false;
+    var gaya = getComputedStyle(el);
+    return gaya.display !== "none" && gaya.visibility !== "hidden" && parseFloat(gaya.opacity) > 0.05;
+  }
+  function urlDariSrcset(srcset) {
+    var terbaik = "", lebarTerbaik = -1;
+    String(srcset || "").split(",").forEach(function (bagian) {
+      var potong = bagian.trim().split(/\\s+/);
+      if (!potong[0]) return;
+      var lebar = parseInt((potong[1] || "").replace(/[^0-9]/g, ""), 10) || 0;
+      var nilai = lebar && lebar <= 512 ? lebar : (lebar ? 512 - Math.min(400, lebar - 512) : 1);
+      if (nilai > lebarTerbaik) { lebarTerbaik = nilai; terbaik = potong[0]; }
+    });
+    return terbaik;
+  }
+  var kandidat = [];
+  document.querySelectorAll("img").forEach(function (img) {
+    var r = img.getBoundingClientRect();
+    if (!terlihat(img, r)) return;
+    var url = urlDariSrcset(img.getAttribute("srcset")) || img.currentSrc || img.src || "";
+    if (!url || /^data:image\\/svg/i.test(url)) return;
+    if (img.naturalWidth && img.naturalHeight) {
+      var rasioAsli = img.naturalWidth / img.naturalHeight;
+      if (rasioAsli < 0.5 || rasioAsli > 2) return;
+    }
+    kandidat.push({ url: url, skor: skorKandidat(img, r, meta(img)),
+      lebar: Math.round(r.width), tinggi: Math.round(r.height) });
+  });
+  document.querySelectorAll("div,span,button,a").forEach(function (el) {
+    var latar = getComputedStyle(el).backgroundImage || "";
+    var cocok = latar.match(/url\\(["']?([^"')]+)["']?\\)/);
+    if (!cocok) return;
+    var r = el.getBoundingClientRect();
+    if (!terlihat(el, r)) return;
+    kandidat.push({ url: cocok[1], skor: skorKandidat(el, r, meta(el)),
+      lebar: Math.round(r.width), tinggi: Math.round(r.height) });
+  });
+  document.querySelectorAll("canvas").forEach(function (kanvas) {
+    var r = kanvas.getBoundingClientRect();
+    if (!terlihat(kanvas, r)) return;
+    var skor = skorKandidat(kanvas, r, meta(kanvas));
+    if (skor < 55) return;
+    try {
+      kandidat.push({ dataUrl: kanvas.toDataURL("image/png"), skor: skor,
+        lebar: Math.round(r.width), tinggi: Math.round(r.height) });
+    } catch (e) { /* kanvas tercemar CORS: lewati */ }
+  });
+  kandidat.sort(function (a, b) { return b.skor - a.skor; });
+  var hasil = [];
+  var terlihatUrl = {};
+  for (var i = 0; i < kandidat.length && hasil.length < 6; i++) {
+    var k = kandidat[i];
+    if (k.skor < 55) continue;
+    var kunci = k.dataUrl ? "data:" + k.dataUrl.length : k.url;
+    if (terlihatUrl[kunci]) continue;
+    terlihatUrl[kunci] = true;
+    if (k.url && k.url.indexOf("blob:") === 0) {
+      try {
+        var respon = await fetch(k.url);
+        var blob = await respon.blob();
+        if (blob.size > 614400 || !/^image\\/(png|jpeg|webp|gif)$/.test(blob.type)) continue;
+        k.dataUrl = await new Promise(function (selesai, gagal) {
+          var pembaca = new FileReader();
+          pembaca.onload = function () { selesai(pembaca.result); };
+          pembaca.onerror = gagal;
+          pembaca.readAsDataURL(blob);
+        });
+        delete k.url;
+      } catch (e) { continue; }
+    }
+    hasil.push(k);
+  }
+  return hasil;
+})()`;
+
+function perkecilAvatar(buffer, tipe) {
+  const gambar = nativeImage.createFromBuffer(buffer);
+  if (gambar.isEmpty()) {
+    // Format yang tidak bisa didekode nativeImage (mis. webp/gif tertentu):
+    // pakai aslinya bila kecil dan tipenya aman ditampilkan sebagai <img>.
+    if (buffer.length <= 307200 && /image\/(png|jpeg|webp|gif)/.test(tipe || "")) {
+      return "data:" + tipe + ";base64," + buffer.toString("base64");
+    }
+    return null;
+  }
+  const ukuran = gambar.getSize();
+  const skala = Math.min(1, 256 / Math.max(ukuran.width, ukuran.height, 1));
+  const kecil = skala < 1
+    ? gambar.resize({ width: Math.max(1, Math.round(ukuran.width * skala)),
+        height: Math.max(1, Math.round(ukuran.height * skala)), quality: "best" })
+    : gambar;
+  let dataUrl = kecil.toDataURL();
+  if (dataUrl.length > 450000) {
+    dataUrl = "data:image/jpeg;base64," + kecil.toJPEG(85).toString("base64");
+  }
+  return dataUrl.length < 900000 ? dataUrl : null;
+}
+
+async function unduhKandidatAvatar(win, kandidat) {
+  if (kandidat.dataUrl) {
+    const cocok = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(kandidat.dataUrl);
+    if (!cocok || kandidat.dataUrl.length > 900000) return null;
+    return perkecilAvatar(Buffer.from(cocok[2], "base64"), cocok[1]);
+  }
+  let url;
+  try { url = new URL(kandidat.url); } catch (e) { return null; }
+  if (url.protocol !== "https:") return null;
+  const respon = await win.webContents.session.fetch(url.toString(), {
+    headers: { Accept: "image/png,image/jpeg,image/webp,image/gif,image/avif" }
+  });
+  if (!respon.ok) return null;
+  const tipe = (respon.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (!/^image\/(png|jpeg|webp|gif|avif)$/.test(tipe)) return null;
+  const panjang = parseInt(respon.headers.get("content-length") || "0", 10);
+  if (panjang > 1572864) return null;
+  const buffer = Buffer.from(await respon.arrayBuffer());
+  if (!buffer.length || buffer.length > 1572864) return null;
+  return perkecilAvatar(buffer, tipe);
+}
+
+async function pindaiAvatarSlot(id, paksa) {
+  const win = jendelaSlot.get(id);
+  if (!win || win.isDestroyed() || pemindaianAvatar.has(id)) return { ok: false };
+  let host = "";
+  try { host = new URL(win.webContents.getURL()).hostname; } catch (e) { /* belum navigasi */ }
+  if (host !== "muse.ai" && host !== "www.muse.ai") return { ok: false, alasan: "bukan-muse-ai" };
+  pemindaianAvatar.add(id);
+  try {
+    const kandidat = await win.webContents.executeJavaScript(SKRIP_PEMINDAI_AVATAR, true);
+    for (const k of kandidat || []) {
+      let dataUrl = null;
+      try { dataUrl = await unduhKandidatAvatar(win, k); } catch (e) { dataUrl = null; }
+      if (!dataUrl) continue;
+      const hash = crypto.createHash("sha256").update(dataUrl).digest("hex");
+      if (!paksa && avatarTerakhir.get(id) === hash) return { ok: true, berubah: false };
+      if (jendelaUtama && !jendelaUtama.isDestroyed()) {
+        jendelaUtama.webContents.send("slot:avatar",
+          { slotId: id, avatar: dataUrl, diambilPada: Date.now() });
+        avatarTerakhir.set(id, hash);
+        return { ok: true, berubah: true };
+      }
+      return { ok: false, alasan: "jendela-utama-tidak-ada" };
+    }
+    return { ok: false, alasan: "avatar-tidak-ditemukan" };
+  } catch (e) {
+    return { ok: false, alasan: "gagal-pindai" };
+  } finally {
+    pemindaianAvatar.delete(id);
+  }
+}
+
+function jadwalkanPindaiAvatar(id, jedaMs) {
+  let catatan = timerAvatar.get(id);
+  if (!catatan) { catatan = { interval: null, timeouts: new Set() }; timerAvatar.set(id, catatan); }
+  const timer = setTimeout(() => {
+    catatan.timeouts.delete(timer);
+    pindaiAvatarSlot(id, false);
+  }, jedaMs);
+  catatan.timeouts.add(timer);
+}
+
+function pantauAvatarSlot(id, win) {
+  jadwalkanPindaiAvatar(id, 1500);
+  jadwalkanPindaiAvatar(id, 5000);
+  win.webContents.on("did-finish-load", () => {
+    jadwalkanPindaiAvatar(id, 1200);
+    jadwalkanPindaiAvatar(id, 4500);
+  });
+  win.webContents.on("did-navigate-in-page", () => jadwalkanPindaiAvatar(id, 1500));
+  win.on("focus", () => jadwalkanPindaiAvatar(id, 600));
+  let catatan = timerAvatar.get(id);
+  if (!catatan) { catatan = { interval: null, timeouts: new Set() }; timerAvatar.set(id, catatan); }
+  if (!catatan.interval) {
+    catatan.interval = setInterval(() => pindaiAvatarSlot(id, false), 30000);
+  }
+  win.on("closed", () => {
+    const c = timerAvatar.get(id);
+    if (c) {
+      if (c.interval) clearInterval(c.interval);
+      c.timeouts.forEach((t) => clearTimeout(t));
+      timerAvatar.delete(id);
+    }
+  });
 }
 
 /* Isi brief ke kolom chat jendela slot yang terbuka (tidak menekan kirim;
@@ -130,6 +365,10 @@ async function broadcastKeSlot(teks, slotIds) {
 ipcMain.handle("slot:buka", (_e, slotId, nama) => bukaSlot(slotId, nama));
 ipcMain.handle("slot:reset", (_e, slotId) => resetSlot(slotId));
 ipcMain.handle("slot:broadcast", (_e, teks, slotIds) => broadcastKeSlot(teks, slotIds));
+ipcMain.handle("slot:minta-avatar", (_e, slotId) => {
+  const id = String(slotId || "slot").replace(/[^a-zA-Z0-9_-]/g, "");
+  return pindaiAvatarSlot(id, true);
+});
 
 app.whenReady().then(() => {
   buatJendelaUtama();

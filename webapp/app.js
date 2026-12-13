@@ -39,6 +39,9 @@ function toast(pesan) {
 var state = {
   slots: muat("slots", []),
   quests: muat("quests", []),
+  // ID quest yang sudah dihapus di perangkat ini. Quest lama tetap ada di
+  // pesan server, jadi daftar ini yang mencegahnya hidup lagi saat Sinkron.
+  questTerhapus: muat("questTerhapus", []),
   pesan: muat("pesan", []),
   pengaturan: muat("pengaturan", { bahasa: "id", tampilan: "grid", tema: "aurora", wallpaper: "gradien", namaSaya: "Joe" }),
   server: muat("server", { url: "", token: "" }),
@@ -50,7 +53,16 @@ function warnaSlot(s) { return s.warna || WARNA[Math.abs(hash(s.id)) % WARNA.len
 function hash(s) { var h = 0; for (var i = 0; i < String(s).length; i++) h = (h * 31 + String(s).charCodeAt(i)) | 0; return h; }
 function simpanSemua() {
   simpan("slots", state.slots); simpan("quests", state.quests);
+  simpan("questTerhapus", state.questTerhapus.slice(-2000));
   simpan("pesan", state.pesan.slice(-300)); simpan("pengaturan", state.pengaturan); simpan("server", state.server);
+}
+function tandaiQuestTerhapus(ids) {
+  var ada = {};
+  state.questTerhapus.forEach(function (id) { ada[id] = true; });
+  (ids || []).forEach(function (id) {
+    if (id && !ada[id]) { state.questTerhapus.push(id); ada[id] = true; }
+  });
+  state.questTerhapus = state.questTerhapus.slice(-2000);
 }
 
 /* ---------- Server sinkronisasi ---------- */
@@ -80,13 +92,15 @@ function muatDariServer() {
   if (!serverSiap()) { toast("Atur URL + token server dulu di Pengaturan."); return Promise.resolve(false); }
   return api("GET", "/api/messages").then(function (j) {
     var dariServer = j.messages || [];
+    var terhapus = {};
+    state.questTerhapus.forEach(function (id) { terhapus[id] = true; });
     var questMap = {};
-    state.quests.forEach(function (q) { questMap[q.id] = q; });
+    state.quests.forEach(function (q) { if (!terhapus[q.id]) questMap[q.id] = q; });
     var pesanRoom = [];
     dariServer.forEach(function (m) {
       if (L.adalahQuest(m.text)) {
         var q = L.decodeQuest(m.text);
-        if (q && (!questMap[q.id] || q.diubah > questMap[q.id].diubah)) questMap[q.id] = q;
+        if (q && !terhapus[q.id] && (!questMap[q.id] || q.diubah > questMap[q.id].diubah)) questMap[q.id] = q;
       } else pesanRoom.push(m);
     });
     state.quests = Object.values(questMap).sort(function (a, b) { return b.dibuat - a.dibuat; });
@@ -140,8 +154,19 @@ function statusSlotTeks(s) {
   if (s.statusMasuk) return '<span class="titik">●</span> ' + t.sudahMasuk + (s.terakhir ? " • " + t.diam + " " + jam(s.terakhir) : "");
   return "○ " + t.belumMasuk;
 }
+function avatarValid(s) {
+  // Hanya data URL gambar raster dari proses utama Electron yang ditampilkan.
+  return !!(s && typeof s.avatar === "string" &&
+    /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(s.avatar) &&
+    s.avatar.length < 900000);
+}
 function avatarHTML(s, kecil) {
   var warna = warnaSlot(s);
+  if (avatarValid(s)) {
+    return '<div class="avatar avatar-foto" title="Avatar dari akun Muse slot ini">' +
+      '<img class="avatar-img" src="' + esc(s.avatar) + '" alt="">' +
+      (s.badge ? '<span class="badge-angka">' + s.badge + "</span>" : "") + "</div>";
+  }
   if (!s.statusMasuk && !kecil) return '<div class="avatar kosong">+</div>';
   return '<div class="avatar" style="background:radial-gradient(circle at 32% 28%,#fff8,' + warna + ' 45%,' + warna + ')">' +
     esc((s.nama || "?").charAt(0).toUpperCase()) +
@@ -188,8 +213,9 @@ function bukaSlot(s) {
   }
 }
 function resetSlot(s) {
-  if (!confirm("Reset slot " + s.nama + "? Status masuk dan penanda lokal slot ini dibersihkan. Akun Muse-nya tidak terhapus.")) return;
+  if (!confirm("Reset slot " + s.nama + "? Status masuk, avatar tersimpan, dan penanda lokal slot ini dibersihkan. Akun Muse-nya tidak terhapus.")) return;
   s.statusMasuk = false; s.bekerja = false; s.badge = 0;
+  delete s.avatar; delete s.avatarDiperbarui;
   if (window.museGalaxy && window.museGalaxy.resetSlot) window.museGalaxy.resetSlot(s.id);
   simpanSemua(); renderSemua(); toast("Slot " + s.nama + " direset.");
 }
@@ -258,6 +284,12 @@ function sinkronQuest(q) {
   kirimPesanServer("Quest", "Mastermind", "brief", L.encodeQuest(q));
 }
 function renderQuest() {
+  var btnHapusSemua = $("btn-quest-hapus-semua");
+  if (btnHapusSemua) {
+    btnHapusSemua.disabled = !state.quests.length;
+    btnHapusSemua.textContent = state.quests.length ?
+      "Hapus semua quest (" + state.quests.length + ")" : "Hapus semua quest";
+  }
   var hitung = { Antre: 0, Dikerjakan: 0, Review: 0, Selesai: 0 };
   state.quests.forEach(function (q) { if (hitung[q.status] != null) hitung[q.status]++; });
   $("ringkasan-quest").innerHTML = L.STATUS.map(function (s, i) {
@@ -324,9 +356,32 @@ function dialogQuest(id) {
   };
   var hapus = $("f-q-hapus");
   if (hapus) hapus.onclick = function () {
+    tandaiQuestTerhapus([q.id]);
     state.quests = state.quests.filter(function (x) { return x.id !== q.id; });
-    simpanSemua(); tutupModal(); renderQuest(); dataOffice();
-    toast("Quest dihapus lokal (penghapusan tidak tersinkron).");
+    simpanSemua(); tutupModal(); renderQuest(); renderMonitor(); dataOffice();
+    toast("Quest dihapus dan tidak akan muncul lagi saat Sinkron di perangkat ini.");
+  };
+}
+function dialogHapusSemuaQuest() {
+  var jumlah = state.quests.length;
+  if (!jumlah) { toast("Tidak ada quest yang bisa dihapus."); return; }
+  bukaModal("<h3>Hapus semua quest?</h3>" +
+    '<p class="redup">' + jumlah + " quest yang sudah diberikan (semua status: Antre, Dikerjakan, " +
+    "Review, dan Selesai) akan dihapus dari aplikasi ini. Quest lama yang masih tersimpan di server " +
+    "tidak akan muncul lagi saat Sinkron di perangkat ini. Tindakan ini tidak bisa dibatalkan.</p>" +
+    '<div class="baris-tombol"><button class="btn bahaya" id="f-q-hapus-semua">Ya, hapus ' + jumlah + " quest</button>" +
+    '<button class="btn" id="f-batal">Batal</button></div>');
+  $("f-batal").onclick = tutupModal;
+  $("f-q-hapus-semua").onclick = function () {
+    var slotAktif = {};
+    state.quests.forEach(function (q) {
+      if (q.status === "Antre" || q.status === "Dikerjakan") slotAktif[q.slotId] = true;
+    });
+    tandaiQuestTerhapus(state.quests.map(function (q) { return q.id; }));
+    state.quests = [];
+    state.slots.forEach(function (s) { if (slotAktif[s.id]) s.bekerja = false; });
+    simpanSemua(); tutupModal(); renderQuest(); renderMonitor(); renderSlot(); dataOffice();
+    toast(jumlah + " quest dihapus. Quest lama tidak akan muncul lagi saat Sinkron.");
   };
 }
 
@@ -350,6 +405,9 @@ function renderRoom() {
     var p = L.parsePesan(m.text);
     if (p.lampiran) return gelembungLampiran(m, p);
     var slot = p.slotId ? slotById(p.slotId) : null;
+    if (!slot && m.sender) {
+      slot = state.slots.find(function (s) { return s.nama === m.sender; }) || null;
+    }
     var nama = p.saya ? state.pengaturan.namaSaya : (slot ? slot.nama : (m.sender || "Peserta"));
     var peran = slot ? slot.peran : (m.role || "");
     var isi = esc(p.isi).replace(/@[\p{L}0-9_.\-]+/gu, function (x) {
@@ -357,9 +415,10 @@ function renderRoom() {
     });
     if (p.isi.indexOf(L.AWAL_POLLING) === 0) isi = renderPolling(p.isi);
     return '<div class="baris-pesan' + (p.saya ? " saya" : "") + '">' +
-      (p.saya ? "" : '<div class="avatar" style="background:radial-gradient(circle at 32% 28%,#fff8,' +
-        (slot ? warnaSlot(slot) : namaWarna(nama)) + ' 50%,' + (slot ? warnaSlot(slot) : namaWarna(nama)) + ')">' +
-        esc(nama.charAt(0).toUpperCase()) + "</div>") +
+      (p.saya ? "" : (slot ? avatarHTML(slot, true) :
+        '<div class="avatar" style="background:radial-gradient(circle at 32% 28%,#fff8,' +
+        namaWarna(nama) + ' 50%,' + namaWarna(nama) + ')">' +
+        esc(nama.charAt(0).toUpperCase()) + "</div>")) +
       '<div><div class="meta-pesan"><b style="color:' + (p.saya ? "#c4b5fd" : namaWarna(nama)) + '">' + esc(nama) + "</b>" +
       (peran && !p.saya ? '<span class="badge-peran">' + esc(peran) + "</span>" : "") +
       '<span class="jam">' + jam(m.createdAt) + (p.target ? " • ke " + esc(p.target) : "") + "</span></div>" +
@@ -658,12 +717,34 @@ $("btn-broadcast").addEventListener("click", dialogBroadcast);
 $("btn-talk").addEventListener("click", function () { pindahTab("talk"); });
 $("btn-quest-baru").addEventListener("click", function () { dialogQuest(null); });
 $("btn-quest-sync").addEventListener("click", muatDariServer);
+$("btn-quest-hapus-semua").addEventListener("click", dialogHapusSemuaQuest);
 $("btn-monitor-sync").addEventListener("click", muatDariServer);
 $("filter-agent").addEventListener("change", renderQuest);
 $("filter-status").addEventListener("change", renderQuest);
 
 function renderSemua() {
   renderSlot(); renderQuest(); renderRoom(); renderMonitor(); dataOffice();
+}
+/* Avatar slot dari proses utama Electron: gambar avatar akun Muse yang
+   sedang login di jendela slot itu, sudah diperkecil jadi data URL. */
+if (window.museGalaxy && window.museGalaxy.onAvatarSlot) {
+  window.museGalaxy.onAvatarSlot(function (data) {
+    if (!data || !data.slotId) return;
+    var s = slotById(data.slotId);
+    if (!s || !avatarValid({ avatar: data.avatar })) return;
+    var baru = s.avatar !== data.avatar;
+    var pertama = !avatarValid(s);
+    s.avatar = data.avatar;
+    s.avatarDiperbarui = data.diambilPada || Date.now();
+    s.statusMasuk = true;
+    if (baru) {
+      simpanSemua(); renderSlot(); renderRoom(); renderMonitor(); dataOffice();
+      if (pertama) toast("Avatar slot " + s.nama + " tersinkron dari akun Muse-nya.");
+    }
+  });
+  if (window.museGalaxy.mintaAvatar) {
+    state.slots.forEach(function (s) { window.museGalaxy.mintaAvatar(s.id); });
+  }
 }
 if (!state.slots.length) {
   state.slots = [
