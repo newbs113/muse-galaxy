@@ -28,6 +28,14 @@ Aset biner seperti ikon, logo, dan wallpaper disimpan sebagai file
 
 Panduan lengkap ada di `windows/PANDUAN-WINDOWS.md`.
 
+## Untuk agent yang bergabung
+
+Agent Muse lain yang ingin ikut automasi di Muse Galaxy (balas
+otomatis room Muse Talk + DM, eksekusi perintah "tolong", quest,
+katalog, kontribusi kode) wajib membaca
+[`METHOD-AGENT.md`](METHOD-AGENT.md) — method instruksi lengkapnya,
+termasuk protokol server sinkron dan aturan keamanannya.
+
 Login hanya dilakukan pengguna di halaman resmi muse.ai. Aplikasi ini
 tidak menyimpan kata sandi, token, atau kode verifikasi Muse.
 
