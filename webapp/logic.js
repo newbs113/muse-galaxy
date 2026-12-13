@@ -313,7 +313,7 @@
       " • durasi " + formatDurasi((sekarang || Date.now()) - slot.masukSejak);
   }
 
-  /* Parser usage/token resmi Muse (v1.6.2): teks yang dikumpulkan
+  /* Parser usage/token resmi Muse (v1.6.3): teks yang dikumpulkan
      proses utama dari dialog Settings > General slot yang sudah login
      (atau halaman subscriptions), plus elemen progressbar/meter.
      Muse melaporkan usage terhadap allowance: persen terpakai dari
@@ -371,9 +371,21 @@
     var sisaTeks = asli;
     /* Segmen token tambahan mencakup baris berikutnya juga, karena
        keterangan "Tidak pernah kedaluwarsa" ada di baris bawahnya. */
-    var mTambahan = /(additional tokens?|extra tokens?|token tambahan|tambahan token)[^\n]{0,160}(?:\n[^\n]{0,100})?/i.exec(asli);
+    var mTambahan = /(additional tokens?|extra tokens?|token tambahan|tambahan token)/i.exec(asli);
     if (mTambahan) {
-      var segmen = mTambahan[0];
+      /* Label dan nilai bisa terpisah beberapa baris di DOM (mis.
+         "Token tambahan" lalu "0% digunakan (sisa 1 M token)" lalu
+         "Tidak pernah kedaluwarsa"), jadi segmen diambil sampai
+         ±700 karakter berikutnya atau judul blok lain. Versi lama
+         hanya mengambil satu baris sesudah label sehingga persen/
+         kedaluwarsa di baris berikutnya hilang. */
+      var awalSegmen = mTambahan.index;
+      var akhirSegmen = Math.min(asli.length, awalSegmen + 700);
+      var sisaSetelahLabel = asli.slice(awalSegmen + mTambahan[0].length, akhirSegmen);
+      var mJudulLain = /\n\s*(penggunaan|usage|paket\s+(?:gratis|plus|pro|premium|ultimate)|upgrade)\b/i
+        .exec(sisaSetelahLabel);
+      if (mJudulLain) akhirSegmen = awalSegmen + mTambahan[0].length + mJudulLain.index;
+      var segmen = asli.slice(awalSegmen, akhirSegmen);
       var tambahan = { persenTerpakai: null, sisaTeks: null, sisaToken: null,
         kedaluwarsa: null };
       var pT = /(\d+(?:[.,]\d+)?)\s*%\s*(?:used|terpakai|digunakan)/i.exec(segmen) ||
@@ -399,15 +411,14 @@
         }
       }
       if (tambahan.persenTerpakai != null || tambahan.sisaToken != null) hasil.tambahan = tambahan;
-      sisaTeks = asli.slice(0, mTambahan.index) + "\n" +
-        asli.slice(mTambahan.index + segmen.length);
+      sisaTeks = asli.slice(0, awalSegmen) + "\n" + asli.slice(akhirSegmen);
     }
 
     /* Persen limit utama: pola EN + ID, hanya dalam konteks
        limit/usage/token agar persen lain di halaman tidak terbaca. */
     var polaUtama = [
       /* Blok Penggunaan ID: "Paket gratis  75% digunakan". */
-      /paket\s+(?:gratis|plus|pro|premium|ultimate)\b[^\n%]{0,40}?(\d+(?:[.,]\d+)?)\s*%\s*(?:digunakan|terpakai)/i,
+      /paket\s+(?:gratis|plus|pro|premium|ultimate)\b[^%]{0,60}?(\d+(?:[.,]\d+)?)\s*%\s*(?:digunakan|terpakai)/i,
       /(\d+(?:[.,]\d+)?)\s*%\s*(?:of\s+)?(?:the\s+|your\s+)?((?:free\s+)?(?:weekly|monthly|daily)\s+)?(?:limit|allowance)/i,
       /(\d+(?:[.,]\d+)?)\s*%\s*(?:dari\s+)?(?:batas|kuota)\s+((?:mingguan|bulanan|harian)(?:\s+gratis)?)?/i,
       /(?:limit|allowance|usage|batas|kuota|penggunaan)[^\n%]{0,60}?(\d+(?:[.,]\d+)?)\s*%\s*(?:used|terpakai|digunakan)?/i,

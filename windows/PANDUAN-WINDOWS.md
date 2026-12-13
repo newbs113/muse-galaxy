@@ -52,9 +52,9 @@ npm run build
 
 Hasilnya ada di folder `windows/dist/`:
 
-- `Muse Galaxy Setup 1.6.2.exe` — installer NSIS (bisa pilih folder
+- `Muse Galaxy Setup 1.6.3.exe` — installer NSIS (bisa pilih folder
   install, membuat shortcut Desktop dan Start Menu).
-- `Muse-Galaxy-Portable-1.6.2.exe` — versi portable, langsung jalan
+- `Muse-Galaxy-Portable-1.6.3.exe` — versi portable, langsung jalan
   tanpa install.
 
 Pilihan lain:
@@ -100,7 +100,7 @@ Catatan:
 - Office adalah visualisasi cermin status slot, bukan bukti agent bekerja
   sendiri.
 
-## Menu Agent, Token, dan sesi login (v1.6.0, token otomatis v1.6.1, blok Penggunaan ID v1.6.2)
+## Menu Agent, Token, dan sesi login (v1.6.0, token otomatis v1.6.1, blok Penggunaan ID v1.6.2, kontainer struktural v1.6.3)
 
 - **Menu Agent**: daftar semua agent dengan avatar, status (Bekerja /
   Siap / Idle / Belum masuk), dan last seen. Klik agent untuk chat
@@ -114,7 +114,9 @@ Catatan:
   masuk; slot yang belum pernah login menampilkan "Belum login di
   slot ini". Pembacaan juga berjalan tiap ±30 menit atau lewat
   tombol **Baca ulang token**. Dashboard menampilkan persen limit
-  terpakai + sisa, jenis limit, waktu reset, token tambahan, plan bila
+  terpakai + sisa, jenis limit, waktu reset (mis. "Batas mingguan
+  diatur ulang pada 18 Des"), token tambahan (mis. "Token tambahan
+  0% digunakan (sisa 1 M token, tidak pernah kedaluwarsa)"), plan bila
   terbaca, dan status pembacaan (Membaca… / Terbaca jam / Gagal:
   alasan). Estimasi aktivitas pesan/quest hanya info sekunder. Bila
   slot belum login atau tampilan muse.ai berubah, pembacaan bisa gagal

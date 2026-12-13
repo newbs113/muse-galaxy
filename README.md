@@ -88,13 +88,15 @@ ditampilkan di room Muse Talk, hanya di thread agent tujuan. Epoch
 bersih `[[MG-BERSIH]]` berlaku juga untuk DM. Tanpa server terkonfigurasi,
 DM hanya tersimpan lokal di perangkat ini.
 
-## Menu Token (revisi 6, otomatis sejak v1.6.1, blok Penggunaan ID sejak v1.6.2)
+## Menu Token (revisi 6, otomatis sejak v1.6.1, blok Penggunaan ID sejak v1.6.2, kontainer struktural v1.6.3)
 
 Dashboard monitoring token per agent dan total, **tanpa pengisian
 manual**. Di aplikasi desktop, proses utama Electron membuka jendela
 tersembunyi dengan partisi sesi tiap slot, membuka dialog Settings >
-General di muse.ai, dan hanya membaca baris usage/limit/token/reset/
-plan plus elemen progressbar — tidak membaca kata sandi, cookie, token
+General di muse.ai, dan hanya membaca kontainer blok Penggunaan/
+Usage (paket, persen digunakan, batas diatur ulang, token tambahan)
+plus elemen progressbar; bila hasil masih sebagian, pengumpulan
+diulang setelah gulir lebih jauh dan jeda render — tidak membaca kata sandi, cookie, token
 auth, atau isi chat, dan tidak mengklik Upgrade/Manage/top-up/log out.
 Bila dialog tidak ditemukan, dicoba parse halaman apa adanya lalu
 halaman `https://muse.ai/subscriptions`. Pembacaan antre satu slot
@@ -131,7 +133,8 @@ karangan.
 
 ## Riwayat versi
 
-- **1.6.2** — patch token otomatis: pembaca mengambil blok Penggunaan Bahasa Indonesia apa adanya (Paket gratis, persen digunakan, batas mingguan diatur ulang, token tambahan sisa 1 M token = 1 miliar, tidak pernah kedaluwarsa) dengan navigasi dua langkah ikon menu → Pengaturan → Umum dan gulir ke blok Penggunaan.
+- **1.6.3** — patch token otomatis: pengumpul mengambil kontainer blok Penggunaan secara struktural (bukan lagi judul + 12 baris) dan mengulang pengumpulan setelah gulir/jeda bila hasil masih sebagian, agar tanggal reset dan token tambahan ikut terbaca; parser menerima label dan nilai token tambahan yang terpisah beberapa baris.
+- **1.6.2** — patch token otomatis: pembaca mengambil blok Penggunaan Bahasa Indonesia apa adanya (Paket gratis, persen digunakan, batas mingguan diatur ulang, token tambahan sisa 1 M token = 1 miliar, tidak pernah kedaluwarsa) dengan navigasi dua langkah ikon menu → Pengaturan → Umum dan gulir ke blok Penggunaan, dipindai otomatis untuk semua slot tanpa membuka slot.
 - **1.6.1** — patch revisi 6: token tiap agent dibaca otomatis dari usage Muse (Settings > General) per slot yang sudah login dan ditampilkan di dashboard menu Token saja; field isian manual batas/terpakai/reset dihapus.
 - **1.6.0** — revisi besar keenam: menu Agent (chat pribadi per agent dengan penanda DM `[[MG-DM:<slotId>]]`, status, last seen, avatar, badge belum dibaca), menu Token (dashboard monitoring token per slot), dan sesi login tiap agent di menu Akun.
 - **1.5.0** — revisi besar kelima: hapus semua history chat Muse Talk dari menu room, dengan percobaan `DELETE /api/messages` ke server dan fallback penanda bersih `[[MG-BERSIH]]` sebagai epoch yang menyembunyikan pesan/brief/quest lama di semua perangkat yang sinkron.

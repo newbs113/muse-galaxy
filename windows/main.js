@@ -405,7 +405,7 @@ function pantauAvatarSlot(id, win) {
   });
 }
 
-/* ---------- Baca token/usage otomatis per slot (v1.6.2) ----------
+/* ---------- Baca token/usage otomatis per slot (v1.6.3) ----------
    Jendela tersembunyi dengan partisi sesi slot itu sendiri membuka
    muse.ai, membuka dialog Settings > General, dan hanya mengambil
    baris teks yang relevan dengan usage/limit/token/reset/plan plus
@@ -510,37 +510,100 @@ const SKRIP_PANE_GENERAL = `(function () {
   if (cocok) { cocok.click(); return true; }
   return false;
 })()`;
-/* Hanya baris relevan usage yang diambil dari halaman/dialog, bukan
-   seluruh isi halaman (chat tidak ikut terbaca). */
+/* Hanya blok Penggunaan/Usage dan baris relevan usage yang diambil
+   dari dialog settings, bukan seluruh isi halaman (chat tidak ikut
+   terbaca). v1.6.3: kontainer blok diambil secara struktural —
+   versi lama hanya mengambil judul + 12 baris sesudahnya dari
+   innerText dialog, sehingga baris reset/token tambahan yang
+   urutan DOM-nya lebih jauh (label dan nilai terpisah, baris lain
+   menyela) tidak ikut terkumpul dan dashboard hanya menampilkan
+   limit utama. */
 const SKRIP_KUMPUL_USAGE = `(function () {
   var dialog = document.querySelector("[role='dialog'],[aria-modal='true']");
   var sumber = dialog || document.body;
-  var teksPenuh = (sumber && (sumber.innerText || sumber.textContent)) || "";
-  var kataKunci = /usage|limit|allowance|token|reset|plan|subscription|penggunaan|batas|kuota|paket|berlangganan|terpakai|digunakan|tambahan|diatur ulang|kedaluwarsa|sisa/i;
-  var baris = teksPenuh.split(/\\n+/).map(function (b) { return b.replace(/\\s+/g, " ").trim(); })
-    .filter(Boolean);
-  var simpan = {};
-  baris.forEach(function (b, i) {
-    /* Blok Penggunaan/Usage diambil utuh: judul + 12 baris sesudahnya
-       (Paket gratis, persen digunakan, batas diatur ulang, token
-       tambahan, kedaluwarsa) agar parser menerima blok aslinya. */
-    if (/^(penggunaan|usage)$/i.test(b)) {
-      for (var k = i; k <= Math.min(baris.length - 1, i + 12); k++) simpan[k] = true;
-      return;
-    }
-    if (!kataKunci.test(b)) return;
-    for (var j = Math.max(0, i - 2); j <= Math.min(baris.length - 1, i + 2); j++) simpan[j] = true;
+  function teksEl(el) {
+    return ((el && (el.innerText || el.textContent)) || "")
+      .replace(/[ \\t]+/g, " ").replace(/\\n{3,}/g, "\\n\\n").trim();
+  }
+  function barisDari(teks) {
+    return teks.split(/\\n+/).map(function (b) { return b.replace(/\\s+/g, " ").trim(); })
+      .filter(Boolean);
+  }
+  /* Kontainer struktural: elemen berteks persis Penggunaan/Usage,
+     naik ke ancestor terkecil yang memuat Paket/Token tambahan. */
+  var kontainerTeks = "";
+  var judul = [];
+  sumber.querySelectorAll("h1,h2,h3,h4,div,span,p").forEach(function (el) {
+    var t = teksEl(el).replace(/\\s+/g, " ");
+    if (/^(penggunaan|usage)$/i.test(t)) judul.push(el);
   });
-  var relevan = baris.filter(function (_b, i) { return simpan[i]; }).join("\\n").slice(0, 8000);
+  judul.sort(function (a, b) {
+    var ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+    return (ra.width * ra.height) - (rb.width * rb.height);
+  });
+  for (var ji = 0; ji < judul.length && !kontainerTeks; ji++) {
+    var kini = judul[ji], terbaik = "";
+    for (var tingkat = 0; kini && tingkat < 9; tingkat++) {
+      var t = teksEl(kini);
+      if (t.length > 4000) break;
+      if (/paket\\s+(gratis|plus|pro|premium|ultimate)|token tambahan|additional tokens?/i.test(t)) {
+        terbaik = t;
+        if (/diatur ulang|resets?/i.test(t) &&
+            /token tambahan|additional tokens?/i.test(t)) break;
+      }
+      kini = kini.parentElement;
+    }
+    if (terbaik) kontainerTeks = terbaik;
+  }
+  /* Cadangan struktural: ancestor label Token tambahan. */
+  if (!/token tambahan|additional tokens?/i.test(kontainerTeks)) {
+    var labelTambahan = null, luasTerkecil = Infinity;
+    sumber.querySelectorAll("div,span,p").forEach(function (el) {
+      var t = teksEl(el).replace(/\\s+/g, " ");
+      if (!/^(token tambahan|additional tokens?)$/i.test(t)) return;
+      var r = el.getBoundingClientRect();
+      var luas = Math.max(1, r.width * r.height);
+      if (luas < luasTerkecil) { luasTerkecil = luas; labelTambahan = el; }
+    });
+    if (labelTambahan) {
+      var naik = labelTambahan, blokTambahan = "";
+      for (var tk = 0; naik && tk < 7; tk++) {
+        var tt = teksEl(naik);
+        if (tt.length > 2000) break;
+        if (/digunakan|used|sisa|left|kedaluwarsa|expires/i.test(tt)) blokTambahan = tt;
+        naik = naik.parentElement;
+      }
+      if (blokTambahan) kontainerTeks = (kontainerTeks + "\\n" + blokTambahan).trim();
+    }
+  }
+  /* Semua baris kata kunci di dialog (tanpa batas 12 baris yang
+     memotong bagian bawah blok), kontainer ditaruh paling depan agar
+     tidak terpotong batas karakter. */
+  var kataKunci = /usage|limit|allowance|token|reset|plan|subscription|penggunaan|batas|kuota|paket|berlangganan|terpakai|digunakan|tambahan|diatur ulang|kedaluwarsa|sisa/i;
+  var barisDialog = barisDari(teksEl(sumber));
+  var relevanBaris = [], sudahAda = {};
+  function tambahBaris(b) {
+    var kunci = b.toLowerCase();
+    if (!b || sudahAda[kunci]) return;
+    sudahAda[kunci] = true;
+    relevanBaris.push(b);
+  }
+  barisDari(kontainerTeks).forEach(tambahBaris);
+  barisDialog.forEach(function (b, i) {
+    if (!kataKunci.test(b)) return;
+    tambahBaris(b);
+    if (barisDialog[i + 1]) tambahBaris(barisDialog[i + 1]);
+  });
+  var relevan = relevanBaris.join("\\n").slice(0, 12000);
   var meter = [];
   sumber.querySelectorAll("[role='progressbar'],[role='meter'],progress,meter").forEach(function (el) {
     if (meter.length >= 12) return;
     var konteks = [el.getAttribute("aria-label") || ""];
-    var kini = el;
-    for (var tingkat = 0; kini && tingkat < 4; tingkat++) {
-      var t = (kini.innerText || "").replace(/\\s+/g, " ").trim();
-      if (t && t.length <= 240) konteks.push(t);
-      kini = kini.parentElement;
+    var kini2 = el;
+    for (var tingkat2 = 0; kini2 && tingkat2 < 4; tingkat2++) {
+      var t2 = (kini2.innerText || "").replace(/\\s+/g, " ").trim();
+      if (t2 && t2.length <= 240) konteks.push(t2);
+      kini2 = kini2.parentElement;
     }
     meter.push({
       now: el.getAttribute("aria-valuenow") != null ? el.getAttribute("aria-valuenow") : el.value,
@@ -555,7 +618,31 @@ const SKRIP_KUMPUL_USAGE = `(function () {
     if (/^(sign in|log in|masuk|login)$/i.test(t) || /^(sign in|log in|masuk) (to|ke) muse/i.test(t)) tombolMasuk = true;
   });
   return { teks: relevan, meter: meter, adaDialog: !!dialog, tombolMasuk: tombolMasuk,
+    adaTeksTambahan: /token tambahan|additional tokens?/i.test(relevan),
+    adaTeksReset: /diatur ulang|resets?/i.test(relevan),
     url: location.href };
+})()`;
+/* Gulir dialog settings lebih jauh ke bawah agar bagian token
+   tambahan yang mungkin baru dirender setelah gulir ikut terbaca. */
+const SKRIP_GULIR_BAWAH_USAGE = `(function () {
+  var dialog = document.querySelector("[role='dialog'],[aria-modal='true']") || document.body;
+  var bergerak = false;
+  dialog.querySelectorAll("div,section").forEach(function (el) {
+    if (el.scrollHeight > el.clientHeight + 40 && el.clientHeight > 120) {
+      var sebelum = el.scrollTop;
+      el.scrollTop = Math.min(el.scrollHeight, el.scrollTop + Math.max(300, el.clientHeight * 0.8));
+      if (el.scrollTop !== sebelum) bergerak = true;
+    }
+  });
+  var label = null;
+  dialog.querySelectorAll("div,span,p").forEach(function (el) {
+    var t = ((el.innerText || el.textContent) || "").replace(/\\s+/g, " ").trim();
+    if (/^(token tambahan|additional tokens?)$/i.test(t)) label = el;
+  });
+  if (label) {
+    try { label.scrollIntoView({ block: "center" }); bergerak = true; } catch (e) { /* abaikan */ }
+  }
+  return bergerak;
 })()`;
 
 async function muatHalamanUsage(win, url, batasWaktu) {
@@ -579,6 +666,31 @@ async function jalankanSkripUsage(win, skrip, batasWaktu) {
 function parseHasilKumpul(kumpul) {
   if (!MuseLogic || !kumpul) return null;
   return MuseLogic.parseUsageMuse(kumpul.teks || "", kumpul.meter || []);
+}
+/* Hasil dianggap lengkap bila limit utama terbaca dan bagian yang
+   memang disebut di teks (reset/token tambahan) ikut terparse.
+   Hasil sebagian tetap disimpan, tapi pembacaan mencoba lagi
+   (gulir + jeda + kumpul ulang) sebelum menyerah. */
+function usageLengkap(usage, kumpul) {
+  if (!usage || usage.persenTerpakai == null) return false;
+  if (kumpul && kumpul.adaTeksTambahan && !usage.tambahan) return false;
+  if (kumpul && kumpul.adaTeksReset && !usage.reset) return false;
+  return true;
+}
+function gabungUsage(lama, baru) {
+  if (!lama) return baru;
+  if (!baru) return lama;
+  const skor = (u) => (u.persenTerpakai != null ? 1 : 0) + (u.reset ? 1 : 0) +
+    (u.tambahan ? 1 : 0) + (u.plan ? 1 : 0) + (u.jenisLimit ? 1 : 0);
+  const utama = skor(baru) >= skor(lama) ? baru : lama;
+  const lain = utama === baru ? lama : baru;
+  return {
+    persenTerpakai: utama.persenTerpakai != null ? utama.persenTerpakai : lain.persenTerpakai,
+    jenisLimit: utama.jenisLimit || lain.jenisLimit,
+    reset: utama.reset || lain.reset,
+    tambahan: utama.tambahan || lain.tambahan,
+    plan: utama.plan || lain.plan
+  };
 }
 async function bacaUsageSatuSlot(id) {
   const batasWaktu = Date.now() + 40000;
@@ -609,17 +721,34 @@ async function bacaUsageSatuSlot(id) {
        terbuka langsung terparse pada percobaan pertama. */
     const cobaKumpul = async () => {
       try { await jalankanSkripUsage(win, SKRIP_GULIR_PENGGUNAAN, batasWaktu); } catch (e) { /* belum ada bloknya */ }
-      await tidur(500);
+      await tidur(700);
       kumpul = await jalankanSkripUsage(win, SKRIP_KUMPUL_USAGE, batasWaktu);
-      usage = parseHasilKumpul(kumpul);
+      usage = gabungUsage(usage, parseHasilKumpul(kumpul));
       if (usage) sumber = kumpul.adaDialog ? "settings" : "halaman";
-      return !!usage;
+      /* Hasil sebagian (mis. limit utama terbaca tapi token tambahan
+         belum): gulir lebih jauh, beri jeda render, kumpul ulang
+         sekali sebelum menyerah. */
+      if (usage && !usageLengkap(usage, kumpul) && Date.now() < batasWaktu - 4000) {
+        try { await jalankanSkripUsage(win, SKRIP_GULIR_BAWAH_USAGE, batasWaktu); } catch (e) { /* abaikan */ }
+        await tidur(1400);
+        try {
+          const kumpul2 = await jalankanSkripUsage(win, SKRIP_KUMPUL_USAGE, batasWaktu);
+          const usage2 = gabungUsage(usage, parseHasilKumpul(kumpul2));
+          if (usage2) { usage = usage2; kumpul = kumpul2; }
+        } catch (e) { if (e && e.kodeUsage === "timeout" && !usage) throw e; }
+      }
+      return usageLengkap(usage, kumpul);
     };
     try {
-      for (let langkah = 0; langkah < 4 && !usage; langkah++) {
+      for (let langkah = 0; langkah < 4 && !usageLengkap(usage, kumpul); langkah++) {
         if (await cobaKumpul()) break;
         if (Date.now() > batasWaktu - 6000) break;
         let bergerak = false;
+        if (kumpul && kumpul.adaDialog) {
+          try { await jalankanSkripUsage(win, SKRIP_GULIR_BAWAH_USAGE, batasWaktu); } catch (e) { /* abaikan */ }
+          await tidur(1400);
+          continue;
+        }
         try {
           if (await jalankanSkripUsage(win, SKRIP_KLIK_ITEM_PENGATURAN, batasWaktu)) {
             bergerak = true;
@@ -643,7 +772,7 @@ async function bacaUsageSatuSlot(id) {
     } catch (e) {
       if (e && e.kodeUsage === "timeout" && !usage) throw e;
     }
-    if (!usage && Date.now() < batasWaktu - 6000) {
+    if (!usageLengkap(usage, kumpul) && Date.now() < batasWaktu - 6000) {
       /* Cadangan: halaman subscription settings. */
       try {
         await muatHalamanUsage(win, "https://muse.ai/subscriptions", batasWaktu);
