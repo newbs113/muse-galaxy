@@ -1,0 +1,74 @@
+name: Build Muse Galaxy Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "webapp/**"
+      - "windows/**"
+      - ".github/workflows/build-windows.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Build installer and portable .exe
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        working-directory: windows
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Restore encoded binary assets
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path ../webapp, ../windows -Recurse -Filter *.b64 | ForEach-Object {
+            $target = $_.FullName.Substring(0, $_.FullName.Length - 4)
+            $encoded = Get-Content -LiteralPath $_.FullName -Raw
+            [System.IO.File]::WriteAllBytes($target, [System.Convert]::FromBase64String($encoded))
+            Write-Host "Restored $target"
+          }
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: windows/package-lock.json
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check main.js
+          node --check preload.js
+          node --check ../webapp/app.js
+          node --check ../webapp/logic.js
+          node --check ../webapp/office.js
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Windows installer and portable app
+        run: npm run build -- --publish never
+
+      - name: Show build output
+        run: Get-ChildItem -Path dist -Filter *.exe | Select-Object Name, Length
+
+      - name: Upload Windows executables
+        uses: actions/upload-artifact@v4
+        with:
+          name: Muse-Galaxy-Windows-${{ github.run_number }}
+          path: windows/dist/*.exe
+          if-no-files-found: error
+          retention-days: 30
