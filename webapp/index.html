@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Muse Galaxy v1.6.5</title>
+<title>Muse Galaxy v1.7.0</title>
 <meta name="description" content="Muse Galaxy — semua akun Muse dalam satu tempat. Versi web dan Windows.">
 <link rel="icon" href="assets/logo.webp">
 <link rel="stylesheet" href="style.css">
@@ -14,7 +14,7 @@
   <aside id="sidebar">
     <div class="brand">
       <img src="assets/logo.webp" alt="Logo Muse Galaxy">
-      <div><h1>MUSE GALAXY</h1><p>SEMUA AKUNMU, SATU TEMPAT</p><p class="versi-app">v1.6.5</p></div>
+      <div><h1>MUSE GALAXY</h1><p>SEMUA AKUNMU, SATU TEMPAT</p><p class="versi-app">v1.7.0</p></div>
     </div>
     <nav id="nav">
       <button data-tab="akun" class="aktif"><span class="ikon">◉</span>Akun</button>
@@ -24,6 +24,8 @@
       <button data-tab="agent"><span class="ikon">☺</span>Agent</button>
       <button data-tab="monitor"><span class="ikon">∿</span>Monitor</button>
       <button data-tab="token"><span class="ikon">◔</span>Token</button>
+      <button data-tab="repositories"><span class="ikon">▤</span>Repositories</button>
+      <button data-tab="skills"><span class="ikon">✦</span>Skills</button>
       <button data-tab="pengaturan"><span class="ikon">⚙</span>Pengaturan</button>
     </nav>
     <div class="sidebar-bawah">
@@ -158,6 +160,24 @@
       <div id="daftar-token"></div>
     </section>
 
+    <!-- REPOSITORIES -->
+    <section id="tab-repositories" class="tab">
+      <header class="kepala">
+        <div><h2>REPOSITORIES</h2><p>REPO &amp; TOOL YANG SUDAH DIINSTALL OMEGA + SOURCE-NYA</p></div>
+      </header>
+      <div class="kartu catatan"><p>Katalog repositories/tool yang sudah terinstall di Omega, lengkap dengan <b>source</b> dan perintah install-nya. Perintahkan agent lain membuka menu ini, atau tekan <b>Salin perintah untuk agent</b> pada kartu yang dibutuhkan lalu tempel ke DM/quest agent itu. Katalog bawaan dibuat 2026-12-13; entri bisa ditambah/diubah/dihapus dan tersimpan lokal di perangkat ini.</p></div>
+      <div id="katalog-repositories"></div>
+    </section>
+
+    <!-- SKILLS -->
+    <section id="tab-skills" class="tab">
+      <header class="kepala">
+        <div><h2>SKILLS</h2><p>SELURUH SKILLS YANG SUDAH DIINSTALL OMEGA + SOURCE-NYA</p></div>
+      </header>
+      <div class="kartu catatan"><p>Katalog seluruh skills yang sudah terinstall di Omega (skill sistem Muse + custom skill), lengkap dengan <b>source</b> SKILL.md-nya. Perintahkan agent lain membuka menu ini, atau tekan <b>Salin perintah untuk agent</b> pada kartu yang dibutuhkan lalu tempel ke DM/quest agent itu. Katalog bawaan dibuat 2026-12-13; entri bisa ditambah/diubah/dihapus dan tersimpan lokal di perangkat ini.</p></div>
+      <div id="katalog-skills"></div>
+    </section>
+
     <!-- PENGATURAN -->
     <section id="tab-pengaturan" class="tab">
       <header class="kepala"><div><h2>PENGATURAN</h2><p>TAMPILAN, WALLPAPER, TEMA, DAN SERVER</p></div></header>
@@ -207,7 +227,7 @@
       </div>
       <div class="kartu">
         <h3>Tentang</h3>
-        <p class="redup">Muse Galaxy v1.6.5 — cermin aplikasi Android v4.5 untuk browser dan Windows. Login hanya olehmu di halaman resmi muse.ai; aplikasi ini tidak menyimpan kata sandi/token/kode verifikasi Muse. Akun Muse bersifat personal, memakai banyak akun adalah tanggung jawabmu. Tanpa auto-approve, tanpa proxy/VPN penyamaran, tanpa pembuatan akun otomatis, tanpa bypass wilayah.</p>
+        <p class="redup">Muse Galaxy v1.7.0 — cermin aplikasi Android v4.5 untuk browser dan Windows. Login hanya olehmu di halaman resmi muse.ai; aplikasi ini tidak menyimpan kata sandi/token/kode verifikasi Muse. Akun Muse bersifat personal, memakai banyak akun adalah tanggung jawabmu. Tanpa auto-approve, tanpa proxy/VPN penyamaran, tanpa pembuatan akun otomatis, tanpa bypass wilayah.</p>
       </div>
     </section>
   </main>
@@ -218,6 +238,7 @@
 
 <script src="logic.js"></script>
 <script src="office.js"></script>
+<script src="katalog.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -140,8 +140,36 @@ slot atau menandai belum masuk membersihkan sesi. Slot lama yang sudah
 masuk tapi belum tercatat ditampilkan "belum tercatat" tanpa waktu
 karangan.
 
+## Menu Repositories + Skills (v1.7.0)
+
+Dua menu katalog agar agent lain bisa langsung diperintahkan membuka
+menu tersebut lalu menginstall repo/skill yang dibutuhkan:
+
+- **Menu Repositories** — repositories/tool yang sudah terinstall di
+  Omega (muse-galaxy, yt-kids-purba, server sinkron + connector-nya,
+  website jonanda-frida, electron, electron-builder, edge-tts, yt-dlp,
+  ffmpeg) lengkap dengan **source**, lokasi, status, versi, dan
+  perintah install persisnya.
+- **Menu Skills** — seluruh 58 skills yang sudah terinstall di Omega
+  (57 skill sistem Muse dari `/opt/muse/skills/<folder>/SKILL.md` +
+  custom skill `yt_kids_purba`) lengkap dengan kategori, deskripsi,
+  dan **source** SKILL.md-nya.
+
+Kedua menu tampil **halaman per halaman** (6 kartu/halaman, tombol
+Sebelumnya/Berikutnya + nomor halaman), dengan pencarian teks dan
+filter kategori. Tiap kartu punya tombol **Salin source** dan
+**Salin perintah untuk agent** — teks perintah siap tempel ke DM/quest
+agent lain (mis. "Tolong install skill shopping dari source
+/opt/muse/skills/shopping/SKILL.md … Laporkan bila sudah
+terinstall/terbaca."). Entri bisa ditambah/diubah/dihapus dari UI dan
+tersimpan lokal per perangkat, ada ekspor/impor JSON, dan tombol
+**Reset ke katalog bawaan Omega**. Data bawaan ada di
+`webapp/katalog.js` (dibuat 2026-12-13 dari inventaris nyata Omega);
+token/kata sandi tidak pernah dicantumkan di katalog.
+
 ## Riwayat versi
 
+- **1.7.0** — revisi besar ketujuh: menu **Repositories** (10 repo/tool yang sudah diinstall Omega + source + perintah install) dan menu **Skills** (58 skills terinstall Omega + source SKILL.md), tampil halaman per halaman (6/halaman) dengan pencarian, filter kategori, tombol Salin source / Salin perintah untuk agent, tambah/edit/hapus entri lokal, ekspor/impor JSON, dan reset ke katalog bawaan Omega (`webapp/katalog.js`).
 - **1.6.5** — patch Office: kepala karakter di Office menampilkan avatar slot yang sama persis dengan menu Akun/Agent/Token/Muse Talk (manual > hasil pindai akun > avatar Omega bawaan khusus Mastermind/Omega), dipotong lingkaran di bola kepala dengan highlight ringan; huruf awal hanya fallback bila slot tidak punya avatar. Avatar tersinkron hidup saat Office terbuka (pindai baru/manual diganti/dihapus/reset) dengan cache Image per src.
 - **1.6.4** — patch token otomatis: dashboard Token menampilkan jumlah angka token tiap agent (terpakai • sisa • total), bukan hanya persentase — limit utama perkiraan berlabel ± dari jatah mingguan paket (Gratis ±100 jt, Power 500 jt, Maximum 3 M; parser/pengumpul mengenali Paket Power/Maximum dan Power/Maximum plan), token tambahan dari sisa yang dilaporkan Muse, plus kotak perkiraan total sisa token semua agent terbaca.
 - **1.6.3** — patch token otomatis: pengumpul mengambil kontainer blok Penggunaan secara struktural (bukan lagi judul + 12 baris) dan mengulang pengumpulan setelah gulir/jeda bila hasil masih sebagian, agar tanggal reset dan token tambahan ikut terbaca; parser menerima label dan nilai token tambahan yang terpisah beberapa baris.

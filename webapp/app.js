@@ -334,6 +334,7 @@ function pindahTab(nama) {
      menunggu interval berikutnya. */
   if (nama === "agent") { renderAgent(); gulirThreadAgent(); }
   if (nama === "token") renderToken();
+  if (nama === "repositories" || nama === "skills") renderKatalog(nama);
   if (["talk", "quest", "monitor", "office", "agent", "token"].indexOf(nama) >= 0) sinkronSegera();
 }
 document.addEventListener("visibilitychange", function () {
@@ -1492,6 +1493,340 @@ $("btn-server-putus").addEventListener("click", function () {
   $("hasil-server").textContent = "Kembali ke mode lokal.";
 });
 
+/* ---------- Katalog Repositories + Skills (v1.7.0) ----------
+   Menu katalog bersama: repositories/tool dan skills yang sudah
+   terinstall di Omega beserta source-nya, halaman per halaman,
+   agar agent lain bisa diperintahkan membuka menu ini lalu
+   menginstall yang dibutuhkan. Data bawaan dari katalog.js
+   (window.MuseKatalog); perubahan Joe tersimpan lokal per menu
+   dan bisa direset ke katalog bawaan Omega. */
+var KATALOG_PER_HALAMAN = 6;
+var KATALOG_JENIS = {
+  repositories: { label: "Repositories", tunggal: "repository" },
+  skills: { label: "Skills", tunggal: "skill" }
+};
+var katalogState = {
+  repositories: { cari: "", kategori: "", halaman: 1 },
+  skills: { cari: "", kategori: "", halaman: 1 }
+};
+function katalogSalin(data) { return JSON.parse(JSON.stringify(data || [])); }
+function katalogBersihkanEntri(e) {
+  if (!e || typeof e !== "object") return null;
+  function teks(k) { return typeof e[k] === "string" ? e[k].slice(0, 4000) : ""; }
+  var nama = teks("nama").trim();
+  var source = teks("source").trim();
+  if (!nama || !source) return null;
+  return {
+    id: teks("id").trim() || uid(),
+    nama: nama,
+    judul: teks("judul").trim() || nama,
+    kategori: teks("kategori").trim() || "Umum",
+    deskripsi: teks("deskripsi").trim(),
+    source: source,
+    lokasi: teks("lokasi").trim(),
+    status: teks("status").trim() || "Terinstall di Omega",
+    versi: teks("versi").trim(),
+    perintah: teks("perintah").trim()
+  };
+}
+function katalogBersihkanDaftar(daftar) {
+  if (!Array.isArray(daftar)) return null;
+  var hasil = [], idDipakai = {};
+  daftar.forEach(function (e) {
+    var bersih = katalogBersihkanEntri(e);
+    if (!bersih) return;
+    if (idDipakai[bersih.id]) bersih.id = uid();
+    idDipakai[bersih.id] = true;
+    hasil.push(bersih);
+  });
+  return hasil;
+}
+function katalogBawaan(jenis) {
+  var bawaan = (window.MuseKatalog && window.MuseKatalog[jenis]) || [];
+  return katalogBersihkanDaftar(katalogSalin(bawaan)) || [];
+}
+function katalogMuat(jenis) {
+  var tersimpan = katalogBersihkanDaftar(muat("katalog-" + jenis, null));
+  return tersimpan || katalogBawaan(jenis);
+}
+var katalogData = {
+  repositories: katalogMuat("repositories"),
+  skills: katalogMuat("skills")
+};
+function simpanKatalog(jenis) { simpan("katalog-" + jenis, katalogData[jenis]); }
+function katalogPerintah(jenis, e) {
+  if (e.perintah) return e.perintah;
+  return "Tolong install " + KATALOG_JENIS[jenis].tunggal + " " + e.nama +
+    " dari source " + e.source + ". Laporkan bila sudah terinstall/terbaca.";
+}
+function katalogTersaring(jenis) {
+  var st = katalogState[jenis];
+  var cari = st.cari.trim().toLowerCase();
+  return katalogData[jenis].filter(function (e) {
+    if (st.kategori && e.kategori !== st.kategori) return false;
+    if (!cari) return true;
+    /* Pencarian nama/judul/source/lokasi saja; kategori punya filter
+       sendiri, dan deskripsi tidak ikut agar cari "shopping" menemukan
+       skill shopping-nya, bukan semua yang menyebut shopping. */
+    return (e.nama + " " + e.judul + " " + e.source + " " + e.lokasi)
+      .toLowerCase().indexOf(cari) >= 0;
+  });
+}
+function salinTeks(teks, pesanSukses) {
+  function selesai() { toast(pesanSukses); }
+  function cadangan() {
+    var ta = document.createElement("textarea");
+    ta.value = teks;
+    ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus(); ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    if (ok) selesai();
+    else toast("Gagal menyalin otomatis — salin manual dari kartu katalog.");
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(teks).then(selesai, cadangan);
+  } else cadangan();
+}
+function katalogSourceHTML(e) {
+  if (/^https?:\/\//i.test(e.source)) {
+    return '<a class="katalog-source" href="' + esc(e.source) +
+      '" target="_blank" rel="noopener noreferrer">' + esc(e.source) + "</a>";
+  }
+  return '<code class="katalog-source">' + esc(e.source) + "</code>";
+}
+function katalogKartuHTML(jenis, e, i) {
+  var meta = [];
+  if (e.status) meta.push("<b>Status:</b> " + esc(e.status));
+  if (e.versi) meta.push("<b>Versi:</b> " + esc(e.versi));
+  if (e.lokasi) meta.push("<b>Lokasi:</b> " + esc(e.lokasi));
+  return '<article class="kartu katalog-kartu" style="animation-delay:' + (i * 60) + 'ms">' +
+    '<div class="katalog-atas"><h3>' + esc(e.judul) + '</h3>' +
+    '<span class="chip katalog-chip">' + esc(e.kategori) + "</span></div>" +
+    (e.judul !== e.nama ? '<p class="katalog-nama"><code>' + esc(e.nama) + "</code></p>" : "") +
+    (e.deskripsi ? '<p class="redup katalog-deskripsi">' + esc(e.deskripsi) + "</p>" : "") +
+    '<p class="katalog-baris"><b>Source:</b> ' + katalogSourceHTML(e) + "</p>" +
+    (meta.length ? '<p class="katalog-baris redup">' + meta.join("<br>") + "</p>" : "") +
+    '<div class="baris-tombol katalog-aksi">' +
+    '<button class="btn utama" data-katalog-aksi="perintah" data-id="' + esc(e.id) + '">Salin perintah untuk agent</button>' +
+    '<button class="btn" data-katalog-aksi="source" data-id="' + esc(e.id) + '">Salin source</button>' +
+    '<button class="btn" data-katalog-aksi="edit" data-id="' + esc(e.id) + '">Edit</button>' +
+    '<button class="btn bahaya" data-katalog-aksi="hapus" data-id="' + esc(e.id) + '">Hapus</button>' +
+    "</div></article>";
+}
+function renderKatalogHasil(jenis) {
+  var wadah = $("katalog-" + jenis);
+  if (!wadah) return;
+  var hasilEl = wadah.querySelector(".katalog-hasil");
+  if (!hasilEl) return;
+  var st = katalogState[jenis];
+  var tersaring = katalogTersaring(jenis);
+  var totalHalaman = Math.max(1, Math.ceil(tersaring.length / KATALOG_PER_HALAMAN));
+  if (st.halaman > totalHalaman) st.halaman = totalHalaman;
+  if (st.halaman < 1) st.halaman = 1;
+  var awal = (st.halaman - 1) * KATALOG_PER_HALAMAN;
+  var halamanIni = tersaring.slice(awal, awal + KATALOG_PER_HALAMAN);
+  var nomor = "";
+  for (var h = 1; h <= totalHalaman; h++) {
+    nomor += '<button class="btn katalog-nomor' + (h === st.halaman ? " utama" : "") +
+      '" data-katalog-halaman="' + h + '">' + h + "</button>";
+  }
+  hasilEl.innerHTML =
+    (halamanIni.length
+      ? '<div class="katalog-grid">' + halamanIni.map(function (e, i) {
+          return katalogKartuHTML(jenis, e, i);
+        }).join("") + "</div>"
+      : '<div class="kartu catatan"><p>Tidak ada ' + KATALOG_JENIS[jenis].label.toLowerCase() +
+        " yang cocok dengan pencarian/filter ini.</p></div>") +
+    '<nav class="katalog-paginasi" aria-label="Paginasi ' + KATALOG_JENIS[jenis].label + '">' +
+    '<button class="btn" data-katalog-halaman="sebelumnya"' +
+    (st.halaman <= 1 ? " disabled" : "") + ">‹ Sebelumnya</button>" +
+    '<span class="katalog-nomor-baris">' + nomor + "</span>" +
+    '<button class="btn" data-katalog-halaman="berikutnya"' +
+    (st.halaman >= totalHalaman ? " disabled" : "") + ">Berikutnya ›</button>" +
+    '<span class="redup katalog-keterangan">Halaman ' + st.halaman + " dari " + totalHalaman +
+    " • " + tersaring.length + " item" +
+    (tersaring.length !== katalogData[jenis].length
+      ? " (dari " + katalogData[jenis].length + " total)" : "") + "</span></nav>";
+  hasilEl.querySelectorAll("[data-katalog-halaman]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var tujuan = b.dataset.katalogHalaman;
+      if (tujuan === "sebelumnya") st.halaman--;
+      else if (tujuan === "berikutnya") st.halaman++;
+      else st.halaman = parseInt(tujuan, 10) || 1;
+      renderKatalogHasil(jenis);
+    });
+  });
+  hasilEl.querySelectorAll("[data-katalog-aksi]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var e = katalogData[jenis].find(function (x) { return x.id === b.dataset.id; });
+      if (!e) return;
+      var aksi = b.dataset.katalogAksi;
+      if (aksi === "source") salinTeks(e.source, "Source " + e.nama + " tersalin.");
+      else if (aksi === "perintah") {
+        salinTeks(katalogPerintah(jenis, e),
+          "Perintah install " + e.nama + " tersalin — tempel ke DM/quest agent lain.");
+      } else if (aksi === "edit") dialogKatalog(jenis, e);
+      else if (aksi === "hapus") dialogHapusKatalog(jenis, e);
+    });
+  });
+}
+function renderKatalog(jenis) {
+  var wadah = $("katalog-" + jenis);
+  if (!wadah) return;
+  var st = katalogState[jenis];
+  var kategori = [];
+  katalogData[jenis].forEach(function (e) {
+    if (kategori.indexOf(e.kategori) < 0) kategori.push(e.kategori);
+  });
+  kategori.sort();
+  if (st.kategori && kategori.indexOf(st.kategori) < 0) st.kategori = "";
+  wadah.innerHTML =
+    '<div class="katalog-kontrol kartu">' +
+    '<label class="katalog-cari">Cari<input type="search" placeholder="Nama atau source…" value="' +
+    esc(st.cari) + '"></label>' +
+    '<label>Kategori<select class="katalog-filter"><option value="">Semua kategori</option>' +
+    kategori.map(function (k) {
+      return '<option value="' + esc(k) + '"' + (k === st.kategori ? " selected" : "") +
+        ">" + esc(k) + "</option>";
+    }).join("") + "</select></label>" +
+    '<div class="baris-tombol katalog-tombol">' +
+    '<button class="btn utama katalog-tambah">+ Tambah ' + KATALOG_JENIS[jenis].tunggal + "</button>" +
+    '<button class="btn katalog-ekspor">Ekspor JSON</button>' +
+    '<label class="btn file-label">Impor JSON<input type="file" accept=".json,application/json" class="tersembunyi katalog-impor"></label>' +
+    '<button class="btn katalog-reset">Reset ke katalog bawaan Omega</button>' +
+    "</div></div>" +
+    '<div class="katalog-hasil"></div>';
+  var inputCari = wadah.querySelector(".katalog-cari input");
+  inputCari.addEventListener("input", function () {
+    st.cari = inputCari.value; st.halaman = 1; renderKatalogHasil(jenis);
+  });
+  var filter = wadah.querySelector(".katalog-filter");
+  filter.addEventListener("change", function () {
+    st.kategori = filter.value; st.halaman = 1; renderKatalogHasil(jenis);
+  });
+  wadah.querySelector(".katalog-tambah").addEventListener("click", function () {
+    dialogKatalog(jenis, null);
+  });
+  wadah.querySelector(".katalog-reset").addEventListener("click", function () {
+    dialogResetKatalog(jenis);
+  });
+  wadah.querySelector(".katalog-ekspor").addEventListener("click", function () {
+    eksporKatalog(jenis);
+  });
+  wadah.querySelector(".katalog-impor").addEventListener("change", function (ev) {
+    imporKatalog(jenis, ev.target.files[0]);
+    ev.target.value = "";
+  });
+  renderKatalogHasil(jenis);
+}
+function dialogKatalog(jenis, entri) {
+  var e = entri || { nama: "", judul: "", kategori: "", deskripsi: "", source: "",
+    lokasi: "", status: "Terinstall di Omega", versi: "", perintah: "" };
+  function kolom(id, label, nilai, area) {
+    return "<label>" + label + (area
+      ? '<textarea id="' + id + '" rows="3">' + esc(nilai) + "</textarea>"
+      : '<input id="' + id + '" value="' + esc(nilai) + '">') + "</label>";
+  }
+  bukaModal("<h3>" + (entri ? "Edit" : "Tambah") + " " + KATALOG_JENIS[jenis].tunggal + "</h3>" +
+    kolom("kat-nama", "Nama (wajib)", e.nama) +
+    kolom("kat-judul", "Judul tampil", e.judul) +
+    kolom("kat-kategori", "Kategori", e.kategori) +
+    kolom("kat-deskripsi", "Deskripsi singkat", e.deskripsi, true) +
+    kolom("kat-source", "Source — URL http/https atau path (wajib)", e.source) +
+    kolom("kat-lokasi", "Lokasi terinstall", e.lokasi) +
+    kolom("kat-status", "Status", e.status) +
+    kolom("kat-versi", "Versi/commit", e.versi) +
+    kolom("kat-perintah", "Perintah install untuk agent lain", e.perintah, true) +
+    '<p class="redup">Jangan pernah menulis token/kata sandi di katalog ini.</p>' +
+    '<div class="baris-tombol"><button class="btn utama" id="kat-simpan">Simpan</button>' +
+    '<button class="btn" id="kat-batal">Batal</button></div>');
+  $("kat-batal").addEventListener("click", tutupModal);
+  $("kat-simpan").addEventListener("click", function () {
+    var bersih = katalogBersihkanEntri({
+      id: entri ? entri.id : uid(),
+      nama: $("kat-nama").value, judul: $("kat-judul").value,
+      kategori: $("kat-kategori").value, deskripsi: $("kat-deskripsi").value,
+      source: $("kat-source").value, lokasi: $("kat-lokasi").value,
+      status: $("kat-status").value, versi: $("kat-versi").value,
+      perintah: $("kat-perintah").value
+    });
+    if (!bersih) { toast("Nama dan source wajib diisi."); return; }
+    if (entri) {
+      katalogData[jenis] = katalogData[jenis].map(function (x) {
+        return x.id === entri.id ? bersih : x;
+      });
+    } else katalogData[jenis].unshift(bersih);
+    simpanKatalog(jenis);
+    tutupModal();
+    renderKatalog(jenis);
+    toast(KATALOG_JENIS[jenis].label + ": " + bersih.nama + " tersimpan lokal.");
+  });
+}
+function dialogHapusKatalog(jenis, e) {
+  bukaModal("<h3>Hapus dari katalog?</h3><p class=\"redup\">Entri <b>" + esc(e.nama) +
+    "</b> dihapus dari katalog lokal perangkat ini. Katalog bawaan Omega bisa dikembalikan lewat tombol reset.</p>" +
+    '<div class="baris-tombol"><button class="btn bahaya" id="kat-hapus-ya">Hapus</button>' +
+    '<button class="btn" id="kat-hapus-batal">Batal</button></div>');
+  $("kat-hapus-batal").addEventListener("click", tutupModal);
+  $("kat-hapus-ya").addEventListener("click", function () {
+    katalogData[jenis] = katalogData[jenis].filter(function (x) { return x.id !== e.id; });
+    simpanKatalog(jenis);
+    tutupModal();
+    renderKatalog(jenis);
+    toast(e.nama + " dihapus dari katalog lokal.");
+  });
+}
+function dialogResetKatalog(jenis) {
+  bukaModal("<h3>Reset katalog " + KATALOG_JENIS[jenis].label + "?</h3>" +
+    '<p class="redup">Katalog lokal diganti katalog bawaan Omega (' +
+    katalogBawaan(jenis).length + " item). Tambahan/perubahan lokalmu di menu ini hilang.</p>" +
+    '<div class="baris-tombol"><button class="btn utama" id="kat-reset-ya">Reset</button>' +
+    '<button class="btn" id="kat-reset-batal">Batal</button></div>');
+  $("kat-reset-batal").addEventListener("click", tutupModal);
+  $("kat-reset-ya").addEventListener("click", function () {
+    katalogData[jenis] = katalogBawaan(jenis);
+    katalogState[jenis] = { cari: "", kategori: "", halaman: 1 };
+    simpanKatalog(jenis);
+    tutupModal();
+    renderKatalog(jenis);
+    toast("Katalog " + KATALOG_JENIS[jenis].label + " kembali ke bawaan Omega.");
+  });
+}
+function eksporKatalog(jenis) {
+  var blob = new Blob([JSON.stringify(katalogData[jenis], null, 2)],
+    { type: "application/json" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "muse-galaxy-katalog-" + jenis + ".json";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  toast("Katalog " + KATALOG_JENIS[jenis].label + " diekspor sebagai JSON.");
+}
+function imporKatalog(jenis, file) {
+  if (!file) return;
+  var pembaca = new FileReader();
+  pembaca.onload = function () {
+    var daftar = null;
+    try { daftar = katalogBersihkanDaftar(JSON.parse(String(pembaca.result))); }
+    catch (e) { daftar = null; }
+    if (!daftar || !daftar.length) {
+      toast("File impor tidak valid — harus JSON array entri katalog berisi nama + source.");
+      return;
+    }
+    katalogData[jenis] = daftar;
+    katalogState[jenis] = { cari: "", kategori: "", halaman: 1 };
+    simpanKatalog(jenis);
+    renderKatalog(jenis);
+    toast("Katalog " + KATALOG_JENIS[jenis].label + " diimpor: " + daftar.length + " item.");
+  };
+  pembaca.readAsText(file);
+}
+
 /* ---------- Modal ---------- */
 function bukaModal(html) {
   $("modal-isi").innerHTML = html;
@@ -1524,7 +1859,8 @@ $("filter-agent").addEventListener("change", renderQuest);
 $("filter-status").addEventListener("change", renderQuest);
 
 function renderSemua() {
-  renderSlot(); renderQuest(); renderRoom(); renderMonitor(); renderAgent(); renderToken(); dataOffice();
+  renderSlot(); renderQuest(); renderRoom(); renderMonitor(); renderAgent(); renderToken();
+  renderKatalog("repositories"); renderKatalog("skills"); dataOffice();
 }
 /* Avatar slot dari proses utama Electron: gambar avatar akun Muse yang
    sedang login di jendela slot itu, sudah diperkecil jadi data URL. */

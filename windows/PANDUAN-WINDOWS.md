@@ -52,9 +52,9 @@ npm run build
 
 Hasilnya ada di folder `windows/dist/`:
 
-- `Muse Galaxy Setup 1.6.5.exe` — installer NSIS (bisa pilih folder
+- `Muse Galaxy Setup 1.7.0.exe` — installer NSIS (bisa pilih folder
   install, membuat shortcut Desktop dan Start Menu).
-- `Muse-Galaxy-Portable-1.6.5.exe` — versi portable, langsung jalan
+- `Muse-Galaxy-Portable-1.7.0.exe` — versi portable, langsung jalan
   tanpa install.
 
 Pilihan lain:
@@ -92,7 +92,13 @@ Catatan:
    Mastermind/Omega; huruf awal hanya bila slot tidak punya avatar)
    dan ikut berubah bila avatar slot berubah. **Quest** daftar tugasnya,
    **Monitor** ringkasannya.
-5. **Pengaturan** → isi URL + token server sinkronisasi PythonAnywhere-mu
+5. **Repositories** dan **Skills**: katalog repo/tool dan skills yang
+   sudah terinstall di Omega beserta source-nya, halaman per halaman
+   (6/halaman) dengan pencarian + filter kategori. Tombol **Salin
+   perintah untuk agent** menyalin teks perintah install siap tempel
+   ke DM/quest agent lain; entri bisa ditambah/diubah/dihapus lokal,
+   diekspor/diimpor JSON, atau direset ke katalog bawaan Omega.
+6. **Pengaturan** → isi URL + token server sinkronisasi PythonAnywhere-mu
    agar room dan quest tersinkron dengan aplikasi Android.
 
 ## Batas yang jujur

@@ -236,3 +236,27 @@ select:focus,input:focus,textarea:focus{outline:2px solid rgba(34,211,238,.6)}
 .token-angka-jumlah{margin:2px 0 4px;font-size:14px;font-variant-numeric:tabular-nums}
 .token-status{margin-top:6px;font-size:12px}
 .btn[disabled]{opacity:.55;cursor:wait}
+
+/* Katalog Repositories + Skills (v1.7.0) */
+.katalog-kontrol{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end}
+.katalog-kontrol label{font-size:13px;color:var(--redup);display:flex;flex-direction:column;gap:7px}
+.katalog-cari{flex:1 1 260px}
+.katalog-cari input{width:100%}
+.katalog-tombol{margin-top:0}
+.katalog-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:18px}
+.katalog-kartu{margin-bottom:0;animation:masukKartu .5s both;display:flex;flex-direction:column}
+.katalog-atas{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.katalog-atas h3{margin:0;font-size:18px;word-break:break-word}
+.katalog-chip{flex:0 0 auto;background:rgba(124,58,237,.3)}
+.katalog-nama{margin:6px 0 0}
+.katalog-nama code,.katalog-source{word-break:break-all}
+.katalog-deskripsi{margin:10px 0 4px}
+.katalog-baris{margin:8px 0 0;line-height:1.6;word-break:break-word}
+a.katalog-source{color:var(--cyan)}
+.katalog-aksi{margin-top:auto;padding-top:16px}
+.katalog-aksi .btn{padding:9px 15px;font-size:13px}
+.katalog-paginasi{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:20px 0 8px}
+.katalog-nomor-baris{display:flex;gap:6px;flex-wrap:wrap}
+.katalog-nomor{padding:9px 14px;font-size:13px}
+.katalog-keterangan{font-size:13px}
+@media (max-width:860px){.katalog-grid{grid-template-columns:1fr}}
