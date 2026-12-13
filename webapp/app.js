@@ -57,6 +57,11 @@ var state = {
    yang belum punya field ini dimigrasikan ke default tersebut. */
 if (state.pengaturan.autoRefresh !== false) state.pengaturan.autoRefresh = true;
 if ([5, 10, 30].indexOf(state.pengaturan.intervalRefresh) < 0) state.pengaturan.intervalRefresh = 10;
+/* v1.6.1: token dibaca otomatis dari usage Muse tiap slot; data isian
+   manual lama dibersihkan dan tidak dipakai lagi. */
+state.slots.forEach(function (s) {
+  delete s.batasToken; delete s.tokenTerpakai; delete s.tokenReset;
+});
 function teks() { return TEKS[state.pengaturan.bahasa] || TEKS.id; }
 function slotById(id) { return state.slots.find(function (s) { return s.id === id; }); }
 function warnaSlot(s) { return s.warna || WARNA[Math.abs(hash(s.id)) % WARNA.length]; }
@@ -447,6 +452,8 @@ function bukaSlot(s) {
   simpanSemua(); renderSlot(); renderAgent();
   if (window.museGalaxy && window.museGalaxy.bukaSlot) {
     window.museGalaxy.bukaSlot(s.id, s.nama);
+    /* Proses utama membaca token slot ini setelah pindai avatar. */
+    if (window.museGalaxy.bacaUsage) { membacaToken[s.id] = true; renderToken(); }
     toast("Slot " + s.nama + " dibuka di jendela terpisah (sesi terisolasi).");
   } else {
     window.open("https://muse.ai", "_blank", "noopener");
@@ -458,6 +465,7 @@ function resetSlot(s) {
   s.statusMasuk = false; s.bekerja = false; s.badge = 0;
   bersihkanSesi(s);
   delete s.avatar; delete s.avatarDiperbarui; delete s.avatarManual;
+  delete s.usageToken; delete s.batasToken; delete s.tokenTerpakai; delete s.tokenReset;
   if (window.museGalaxy && window.museGalaxy.resetSlot) window.museGalaxy.resetSlot(s.id);
   simpanSemua(); renderSemua(); toast("Slot " + s.nama + " direset.");
 }
@@ -498,9 +506,7 @@ function dialogSlot(s) {
     }).join("") + "</select></label>" +
     '<label>Email akun (catatan saja)<input id="f-email" value="' + esc(s.email || "") + '" placeholder="nama@email.com"></label>' +
     '<label><input type="checkbox" id="f-masuk"' + (s.statusMasuk ? " checked" : "") + ' style="width:auto"> Sudah masuk (penanda manual di web)</label>' +
-    '<label>Batas token (manual, dari halaman usage Muse)<input id="f-batas-token" type="number" min="0" step="1" value="' + esc(s.batasToken || "") + '" placeholder="mis. 100000"></label>' +
-    '<label>Token terpakai (manual)<input id="f-token-terpakai" type="number" min="0" step="1" value="' + esc(s.tokenTerpakai || "") + '" placeholder="mis. 25000"></label>' +
-    '<label>Tanggal reset token<input id="f-token-reset" type="date" value="' + esc(s.tokenReset || "") + '"></label>' +
+    '<p class="redup">Token agent ini dibaca otomatis dari usage Muse dan ditampilkan di menu Token — tidak perlu diisi manual.</p>' +
     '<label>Avatar manual (menang atas hasil pindai akun)' +
     '<input type="file" id="f-avatar-manual" accept="image/*"></label>' +
     '<div id="f-avatar-pratinjau">' + avatarHTML(s, true) + "</div>" +
@@ -544,17 +550,12 @@ function dialogSlot(s) {
     s.statusMasuk = $("f-masuk").checked;
     if (s.statusMasuk && !masukSebelum) { bersihkanSesi(s); catatSesiMasuk(s, "ditandai"); }
     else if (!s.statusMasuk) bersihkanSesi(s);
-    var angkaToken = function (id) {
-      var v = parseInt($(id).value, 10);
-      return isFinite(v) && v > 0 ? v : 0;
-    };
-    s.batasToken = angkaToken("f-batas-token");
-    s.tokenTerpakai = angkaToken("f-token-terpakai");
-    s.tokenReset = $("f-token-reset").value || "";
+    delete s.batasToken; delete s.tokenTerpakai; delete s.tokenReset;
     if (avatarManualBaru === null) delete s.avatarManual;
     else if (typeof avatarManualBaru === "string") s.avatarManual = avatarManualBaru;
     if (baru) state.slots.push(s);
     simpanSemua(); tutupModal(); renderSemua(); toast("Slot " + nama + " tersimpan.");
+    if (s.statusMasuk) bacaTokenSlot(s);
   };
   var hapus = $("f-hapus");
   if (hapus) hapus.onclick = function () {
@@ -1084,36 +1085,173 @@ $("agent-composer-teks").addEventListener("keydown", function (e) {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); kirimDM(); }
 });
 
-/* ---------- Token: dashboard monitoring (revisi 6) ---------- */
+/* ---------- Token: dashboard monitoring (revisi 6, otomatis v1.6.1) ----------
+   Angka resmi dibaca otomatis proses utama Electron dari dialog
+   Settings > General usage tiap slot yang sudah login (tanpa isian
+   manual). Hasil terakhir disimpan per slot agar dashboard tetap
+   terisi setelah restart. Estimasi aktivitas pesan+quest hanya info
+   sekunder berlabel jelas. */
 function formatAngka(n) {
   return String(Math.round(n || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+var membacaToken = {}; // slotId -> true selama pembacaan berjalan/antre
+var bacaTokenSemuaBerjalan = false;
+function alasanTokenTeks(alasan) {
+  return {
+    "belum-login": "slot belum login di aplikasi desktop",
+    "usage-tidak-ditemukan": "usage tidak ditemukan di tampilan muse.ai (mungkin tampilannya berubah)",
+    "timeout": "pembacaan melewati batas waktu",
+    "gagal-muat": "halaman muse.ai gagal dimuat",
+    "dibatalkan": "pembacaan dibatalkan"
+  }[alasan] || "pembacaan gagal";
+}
+function terapkanHasilToken(hasil) {
+  if (!hasil || !hasil.slotId) return;
+  var s = slotById(hasil.slotId);
+  if (!s) return;
+  delete membacaToken[s.id];
+  if (!hasil.ok && hasil.alasan === "dibatalkan") { renderToken(); return; }
+  if (hasil.ok && hasil.usage) {
+    s.usageToken = {
+      persenTerpakai: hasil.usage.persenTerpakai,
+      jenisLimit: hasil.usage.jenisLimit || null,
+      reset: hasil.usage.reset || null,
+      tambahan: hasil.usage.tambahan || null,
+      plan: hasil.usage.plan || null,
+      sumber: hasil.sumber || "",
+      status: "terbaca",
+      dibacaPada: hasil.dibacaPada || Date.now()
+    };
+    s.statusMasuk = true;
+    catatSesiMasuk(s, "terpantau");
+  } else {
+    /* Gagal: data terbaca terakhir (bila ada) tetap ditampilkan dengan
+       jamnya, statusnya jujur gagal — tidak ada angka baru karangan. */
+    var lama = s.usageToken || {};
+    s.usageToken = Object.assign({}, lama, {
+      status: "gagal",
+      alasan: hasil.alasan || "gagal-muat",
+      percobaanPada: hasil.dibacaPada || Date.now()
+    });
+  }
+  simpanSemua(); renderToken(); renderSlot(); renderAgent();
+}
+function bacaTokenSlot(s) {
+  if (!s) return Promise.resolve(false);
+  if (!window.museGalaxy || !window.museGalaxy.bacaUsage) return Promise.resolve(false);
+  if (membacaToken[s.id]) return Promise.resolve(false);
+  membacaToken[s.id] = true;
+  renderToken();
+  return window.museGalaxy.bacaUsage(s.id).then(function (hasil) {
+    terapkanHasilToken(hasil);
+    return !!(hasil && hasil.ok);
+  }).catch(function () {
+    terapkanHasilToken({ ok: false, slotId: s.id, alasan: "gagal-muat", dibacaPada: Date.now() });
+    return false;
+  });
+}
+function bacaTokenSemua(hanyaMasuk) {
+  if (!window.museGalaxy || !window.museGalaxy.bacaUsage) {
+    toast("Pembacaan token otomatis hanya tersedia di aplikasi desktop Muse Galaxy.");
+    return Promise.resolve(false);
+  }
+  if (bacaTokenSemuaBerjalan) return Promise.resolve(false);
+  var daftar = state.slots.filter(function (s) { return !hanyaMasuk || s.statusMasuk; });
+  if (!daftar.length) {
+    toast(hanyaMasuk ? "Belum ada slot yang ditandai sudah masuk." : "Belum ada slot agent.");
+    return Promise.resolve(false);
+  }
+  bacaTokenSemuaBerjalan = true;
+  renderToken();
+  var rantai = Promise.resolve();
+  daftar.forEach(function (s) {
+    rantai = rantai.then(function () { return bacaTokenSlot(s); });
+  });
+  return rantai.then(function () {
+    bacaTokenSemuaBerjalan = false;
+    renderToken();
+    return true;
+  });
+}
+function statusTokenTeks(s) {
+  if (membacaToken[s.id]) return "Membaca…";
+  var u = s.usageToken;
+  if (u && u.status === "terbaca" && u.dibacaPada) return "Terbaca " + jam(u.dibacaPada);
+  if (u && u.status === "gagal") {
+    return "Gagal: " + alasanTokenTeks(u.alasan) +
+      (u.dibacaPada ? " (data terakhir terbaca " + jam(u.dibacaPada) + ")" : "");
+  }
+  return "Belum terbaca — buka slot & pastikan sudah login";
+}
+function blokTokenResmi(s) {
+  var u = s.usageToken;
+  var status = '<p class="redup token-status">' + esc(statusTokenTeks(s)) + "</p>";
+  if (!u || (u.persenTerpakai == null && !u.tambahan)) {
+    return '<div class="token-resmi"><p class="redup">' +
+      (window.museGalaxy && window.museGalaxy.bacaUsage
+        ? "Usage resmi Muse agent ini belum terbaca. Token dibaca otomatis dari Settings &gt; General slot yang sudah login."
+        : "Pembacaan token otomatis hanya tersedia di aplikasi desktop Muse Galaxy; di web biasa sesi tiap slot tidak bisa dibaca terpisah.") +
+      "</p>" + status + "</div>";
+  }
+  var html = '<div class="token-resmi">';
+  if (u.persenTerpakai != null) {
+    var persen = Math.max(0, Math.min(100, u.persenTerpakai));
+    var sisa = Math.round((100 - persen) * 10) / 10;
+    html += '<div class="token-bar"><div class="token-isi' +
+      (persen >= 90 ? " kritis" : persen >= 70 ? " waspada" : "") +
+      '" style="width:' + persen + '%"></div></div>' +
+      '<p class="token-angka"><b>' + persen + "% terpakai</b> • sisa " + sisa + "%" +
+      (u.jenisLimit ? " • limit " + esc(u.jenisLimit) : "") +
+      (u.plan ? " • plan " + esc(u.plan) : "") + "</p>" +
+      (u.reset ? '<p class="redup">Reset: ' + esc(u.reset) + "</p>" : "");
+  }
+  if (u.tambahan) {
+    var t = u.tambahan;
+    html += '<p class="redup">Token tambahan: ' +
+      (t.persenTerpakai != null ? t.persenTerpakai + "% terpakai" : "terbaca") +
+      (t.sisaTeks ? " • sisa " + esc(t.sisaTeks) + " token" +
+        (t.sisaToken != null ? " (" + formatAngka(t.sisaToken) + ")" : "") : "") + "</p>";
+  }
+  return html + status + "</div>";
 }
 function renderToken() {
   var ringkasan = $("ringkasan-token"), daftar = $("daftar-token");
   if (!ringkasan || !daftar) return;
   var statusEl = $("token-status-server");
   if (statusEl) {
-    statusEl.textContent = serverSiap()
-      ? "Server sinkron: terhubung" + (sinkron.terakhirBerhasil
-          ? " • sinkron terakhir " + jamDetik(sinkron.terakhirBerhasil) : " • belum sinkron sesi ini")
-      : "Server sinkron: belum diatur (mode lokal).";
+    statusEl.textContent = (window.museGalaxy && window.museGalaxy.bacaUsage
+      ? "Token dibaca otomatis dari usage Muse tiap slot yang sudah login (saat app mulai, slot dibuka, tiap ±30 menit, atau tombol Baca ulang token)."
+      : "Pembacaan token otomatis hanya tersedia di aplikasi desktop Muse Galaxy.") +
+      (serverSiap()
+        ? " Server sinkron: terhubung" + (sinkron.terakhirBerhasil
+            ? " • sinkron terakhir " + jamDetik(sinkron.terakhirBerhasil) : " • belum sinkron sesi ini") + "."
+        : " Server sinkron: belum diatur (mode lokal).");
+  }
+  var btnBaca = $("btn-token-baca-ulang");
+  if (btnBaca) {
+    btnBaca.disabled = bacaTokenSemuaBerjalan;
+    btnBaca.textContent = bacaTokenSemuaBerjalan ? "Membaca token…" : "↻ Baca ulang token";
   }
   var perAgent = state.slots.map(function (s) {
     return { slot: s, aktivitas: L.aktivitasToken(s, state.pesan, state.quests) };
   });
   var total = { hariIni: 0, tujuhHari: 0, total: 0 };
+  var terbaca = 0, jumlahPersen = 0, persenTerhitung = 0;
   perAgent.forEach(function (x) {
     total.hariIni += x.aktivitas.hariIni.token;
     total.tujuhHari += x.aktivitas.tujuhHari.token;
     total.total += x.aktivitas.total.token;
+    var u = x.slot.usageToken;
+    if (u && u.dibacaPada && (u.persenTerpakai != null || u.tambahan)) terbaca++;
+    if (u && u.persenTerpakai != null) { jumlahPersen += u.persenTerpakai; persenTerhitung++; }
   });
   ringkasan.innerHTML = [
     [state.slots.length, "Total agent"],
-    [state.quests.length, "Total quest"],
-    [state.pesan.filter(function (m) { return !L.adalahQuest(m.text); }).length, "Total pesan"],
-    ["±" + formatAngka(total.hariIni), "Estimasi token hari ini"],
-    ["±" + formatAngka(total.tujuhHari), "Estimasi token 7 hari"],
-    ["±" + formatAngka(total.total), "Estimasi token total"]
+    [terbaca + "/" + state.slots.length, "Token terbaca otomatis"],
+    [persenTerhitung ? Math.round(jumlahPersen / persenTerhitung) + "%" : "—", "Rata-rata limit terpakai"],
+    ["±" + formatAngka(total.hariIni), "Estimasi aktivitas hari ini"],
+    ["±" + formatAngka(total.tujuhHari), "Estimasi aktivitas 7 hari"],
+    ["±" + formatAngka(total.total), "Estimasi aktivitas total"]
   ].map(function (x, i) {
     return '<div class="kotak" style="animation-delay:' + (i * 70) + 'ms"><b>' + x[0] +
       "</b><span>" + x[1] + "</span></div>";
@@ -1123,30 +1261,19 @@ function renderToken() {
   }).concat([1]));
   daftar.innerHTML = perAgent.length ? perAgent.map(function (x, i) {
     var s = x.slot, a = x.aktivitas;
-    var manual = "";
-    if (s.batasToken > 0) {
-      var persen = Math.min(100, Math.round((s.tokenTerpakai || 0) / s.batasToken * 100));
-      manual = '<div class="token-manual"><div class="token-bar"><div class="token-isi' +
-        (persen >= 90 ? " kritis" : persen >= 70 ? " waspada" : "") +
-        '" style="width:' + persen + '%"></div></div>' +
-        '<p class="redup">Manual (usage Muse): ' + formatAngka(s.tokenTerpakai) + " / " +
-        formatAngka(s.batasToken) + " token (" + persen + "%) • sisa " +
-        formatAngka(Math.max(0, s.batasToken - (s.tokenTerpakai || 0))) +
-        (s.tokenReset ? " • reset " + esc(s.tokenReset) : "") + "</p></div>";
-    } else {
-      manual = '<p class="redup">Batas token manual belum diisi — isi lewat Edit slot di menu Akun untuk melihat persen dan sisa kuota.</p>';
-    }
     return '<div class="kartu token-baris" style="animation-delay:' + (i * 60) + 'ms">' +
       '<div class="token-kepala">' + avatarHTML(s, true) +
       "<div><b>" + esc(s.nama) + (s.peran ? '<span class="badge-peran">' + esc(s.peran) + "</span>" : "") + "</b>" +
       '<div class="last-seen">' + esc(L.statusAgent(s, state.quests,
         L.lastSeenAgent(s, state.pesan, state.quests))) + "</div></div></div>" +
+      blokTokenResmi(s) +
       '<div class="token-grafik"><div class="token-batang" style="width:' +
       Math.max(2, Math.round(a.total.token / maks * 100)) + '%"></div></div>' +
-      '<p class="redup">Estimasi aktivitas — hari ini ±' + formatAngka(a.hariIni.token) +
+      '<p class="redup">Estimasi aktivitas (info sekunder, bukan kuota resmi) — hari ini ±' +
+      formatAngka(a.hariIni.token) +
       " token (" + a.hariIni.pesan + " pesan, " + a.hariIni.quest + " quest) • 7 hari ±" +
       formatAngka(a.tujuhHari.token) + " • total ±" + formatAngka(a.total.token) +
-      " token (" + a.total.pesan + " pesan, " + a.total.quest + " quest)</p>" + manual + "</div>";
+      " token (" + a.total.pesan + " pesan, " + a.total.quest + " quest)</p></div>";
   }).join("") : '<div class="kartu"><p class="redup">Belum ada slot agent.</p></div>';
 }
 
@@ -1180,7 +1307,7 @@ function renderMonitor() {
       "<b>" + esc(s.nama) + (s.peran ? '<span class="badge-peran">' + esc(s.peran) + "</span>" : "") + "</b>" +
       '<span class="status-slot">' + statusSlotTeks(s) + "</span></div>" +
       '<p class="redup">Quest: ' + q.length + " • Selesai: " + selesai +
-      " • Pemakaian token dibaca di aplikasi Android dari halaman Usage slot; di web buka slotnya untuk melihat.</p>" +
+      " • Pemakaian token dibaca otomatis dan ditampilkan di menu Token.</p>" +
       '<div class="baris-tombol"><button class="btn" data-buka="' + esc(s.id) + '">Buka Slot</button></div></div>';
   }).join("") || '<div class="kartu"><p class="redup">Belum ada slot.</p></div>';
   $("daftar-monitor").querySelectorAll("[data-buka]").forEach(function (b) {
@@ -1309,6 +1436,7 @@ $("btn-quest-hapus-semua").addEventListener("click", dialogHapusSemuaQuest);
 $("btn-monitor-sync").addEventListener("click", function () { muatDariServer(); });
 $("btn-agent-sync").addEventListener("click", function () { muatDariServer(); });
 $("btn-token-sync").addEventListener("click", function () { muatDariServer(); });
+$("btn-token-baca-ulang").addEventListener("click", function () { bacaTokenSemua(false); });
 /* Durasi sesi login berdetak tiap menit: hanya teks sesi yang
    diperbarui, composer dan scroll tidak disentuh. */
 setInterval(function () {
@@ -1359,6 +1487,10 @@ if (window.museGalaxy && window.museGalaxy.onAvatarSlot) {
   if (window.museGalaxy.mintaAvatar) {
     state.slots.forEach(function (s) { window.museGalaxy.mintaAvatar(s.id); });
   }
+  /* Hasil baca token yang dipicu proses utama (slot dibuka). */
+  if (window.museGalaxy.onUsageSlot) {
+    window.museGalaxy.onUsageSlot(function (hasil) { terapkanHasilToken(hasil); });
+  }
 }
 if (!state.slots.length) {
   state.slots = [
@@ -1375,6 +1507,13 @@ if (window.museGalaxy) {
 }
 terapkanPengaturan();
 renderSemua();
+/* Token dibaca otomatis: saat app mulai untuk slot yang sudah masuk,
+   lalu berkala ±30 menit. Slot dibuka memicu pembacaan dari proses
+   utama; tombol Baca ulang token membaca semua slot. */
+if (window.museGalaxy && window.museGalaxy.bacaUsage) {
+  setTimeout(function () { bacaTokenSemua(true); }, 2500);
+  setInterval(function () { bacaTokenSemua(true); }, 30 * 60000);
+}
 if (serverSiap()) {
   statusServerUI(false, "Menghubungi server…");
   /* Muat awal senyap; sesudahnya auto-refresh berkala mengambil alih. */

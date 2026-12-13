@@ -313,6 +313,146 @@
       " • durasi " + formatDurasi((sekarang || Date.now()) - slot.masukSejak);
   }
 
+  /* Parser usage/token resmi Muse (v1.6.1): teks yang dikumpulkan
+     proses utama dari dialog Settings > General slot yang sudah login
+     (atau halaman subscriptions), plus elemen progressbar/meter.
+     Muse melaporkan usage terhadap allowance: persen terpakai dari
+     limit utama, waktu reset, dan token tambahan. Fungsi murni dan
+     defensif: tanpa pola usage yang jelas hasilnya null — tidak pernah
+     mengarang angka. */
+  function angkaPersen(s) {
+    var v = parseFloat(String(s).replace(",", "."));
+    if (!isFinite(v)) return null;
+    return Math.round(Math.max(0, Math.min(100, v)) * 10) / 10;
+  }
+  function jumlahToken(s) {
+    var cocok = /^([\d][\d.,]*)\s*([KMB])?$/i.exec(String(s || "").trim());
+    if (!cocok) return null;
+    var mentah = cocok[1], akhiran = (cocok[2] || "").toUpperCase();
+    var nilai;
+    if (akhiran) {
+      /* "1,5B" (ID) dan "1.5B" (EN) sama-sama desimal. */
+      nilai = parseFloat(mentah.replace(",", "."));
+    } else if (/^\d{1,3}([.,]\d{3})+$/.test(mentah)) {
+      nilai = parseFloat(mentah.replace(/[.,]/g, ""));
+    } else {
+      nilai = parseFloat(mentah.replace(",", "."));
+    }
+    if (!isFinite(nilai)) return null;
+    var pengali = akhiran === "K" ? 1e3 : akhiran === "M" ? 1e6 : akhiran === "B" ? 1e9 : 1;
+    return Math.round(nilai * pengali);
+  }
+  function jenisLimitDari(teks) {
+    var t = String(teks || "").toLowerCase();
+    var gratis = /\bfree\b|gratis/.test(t);
+    var periode = null;
+    if (/weekly|mingguan|per minggu|seminggu/.test(t)) periode = "mingguan";
+    else if (/monthly|bulanan|per bulan|sebulan/.test(t)) periode = "bulanan";
+    else if (/daily|harian|per hari|sehari/.test(t)) periode = "harian";
+    if (!periode) return null;
+    return (gratis ? "gratis " : "") + periode;
+  }
+  function parseUsageMuse(teks, meter) {
+    var asli = teks == null ? "" : String(teks);
+    if (!asli.trim() && !(meter && meter.length)) return null;
+    var hasil = { persenTerpakai: null, jenisLimit: null, reset: null,
+      tambahan: null, plan: null };
+
+    /* Token tambahan diproses dan dikeluarkan dulu dari teks, agar
+       persennya tidak tertukar dengan persen limit utama. */
+    var sisaTeks = asli;
+    var mTambahan = /(additional tokens?|extra tokens?|token tambahan|tambahan token)[^\n]{0,160}/i.exec(asli);
+    if (mTambahan) {
+      var segmen = mTambahan[0];
+      var tambahan = { persenTerpakai: null, sisaTeks: null, sisaToken: null };
+      var pT = /(\d+(?:[.,]\d+)?)\s*%\s*(?:used|terpakai|digunakan)/i.exec(segmen) ||
+        /(?:used|terpakai|digunakan)[^\d%]{0,20}(\d+(?:[.,]\d+)?)\s*%/i.exec(segmen);
+      if (pT) tambahan.persenTerpakai = angkaPersen(pT[1]);
+      var sisa = /([\d][\d.,]*\s*[KMB]?)\s*(?:tokens?|token)\s*(?:left|remaining)/i.exec(segmen) ||
+        /(?:sisa|tersisa)\s*([\d][\d.,]*\s*[KMB]?)\s*(?:tokens?|token)/i.exec(segmen) ||
+        /([\d][\d.,]*\s*[KMB]?)\s*(?:tokens?|token)\s*(?:tersisa|sisa)/i.exec(segmen);
+      if (sisa) {
+        tambahan.sisaTeks = sisa[1].replace(/\s+/g, "").toUpperCase();
+        tambahan.sisaToken = jumlahToken(sisa[1]);
+      }
+      if (tambahan.persenTerpakai != null || tambahan.sisaToken != null) hasil.tambahan = tambahan;
+      sisaTeks = asli.slice(0, mTambahan.index) + "\n" +
+        asli.slice(mTambahan.index + segmen.length);
+    }
+
+    /* Persen limit utama: pola EN + ID, hanya dalam konteks
+       limit/usage/token agar persen lain di halaman tidak terbaca. */
+    var polaUtama = [
+      /(\d+(?:[.,]\d+)?)\s*%\s*(?:of\s+)?(?:the\s+|your\s+)?((?:free\s+)?(?:weekly|monthly|daily)\s+)?(?:limit|allowance)/i,
+      /(\d+(?:[.,]\d+)?)\s*%\s*(?:dari\s+)?(?:batas|kuota)\s+((?:mingguan|bulanan|harian)(?:\s+gratis)?)?/i,
+      /(?:limit|allowance|usage|batas|kuota|penggunaan)[^\n%]{0,60}?(\d+(?:[.,]\d+)?)\s*%\s*(?:used|terpakai|digunakan)?/i,
+      /(\d+(?:[.,]\d+)?)\s*%\s*(?:used|terpakai|digunakan)\b/i
+    ];
+    for (var i = 0; i < polaUtama.length && hasil.persenTerpakai == null; i++) {
+      var m = polaUtama[i].exec(sisaTeks);
+      if (m) {
+        hasil.persenTerpakai = angkaPersen(m[1]);
+        if (m[2]) hasil.jenisLimit = jenisLimitDari(m[2]);
+      }
+    }
+    /* Varian "sisa persen": 27% left of weekly limit -> terpakai 73%. */
+    if (hasil.persenTerpakai == null) {
+      var mSisa = /(\d+(?:[.,]\d+)?)\s*%\s*(?:left|remaining|tersisa|sisa)\b[^\n]{0,40}?(limit|allowance|batas|kuota)/i.exec(sisaTeks) ||
+        /(?:limit|allowance|batas|kuota)[^\n%]{0,40}?(\d+(?:[.,]\d+)?)\s*%\s*(?:left|remaining|tersisa|sisa)\b/i.exec(sisaTeks);
+      if (mSisa) hasil.persenTerpakai = angkaPersen(100 - parseFloat(mSisa[1].replace(",", ".")));
+    }
+    /* Cadangan elemen progressbar/meter yang konteksnya usage/limit
+       (bukan token tambahan). */
+    if (hasil.persenTerpakai == null && meter && meter.length) {
+      for (var j = 0; j < meter.length; j++) {
+        var mt = meter[j] || {};
+        var konteks = String(mt.teksSekitar || "");
+        if (/additional|tambahan/i.test(konteks)) continue;
+        if (!/limit|usage|allowance|batas|kuota|penggunaan|token/i.test(konteks)) continue;
+        var now = parseFloat(mt.now), min = parseFloat(mt.min), max = parseFloat(mt.max);
+        if (!isFinite(now)) continue;
+        if (!isFinite(min)) min = 0;
+        if (!isFinite(max) || max <= min) max = 100;
+        hasil.persenTerpakai = angkaPersen((now - min) / (max - min) * 100);
+        if (!hasil.jenisLimit) hasil.jenisLimit = jenisLimitDari(konteks);
+        break;
+      }
+    }
+    if (!hasil.jenisLimit) {
+      var mJenis = /(free\s+)?(weekly|monthly|daily)\s+(?:limit|allowance|usage)/i.exec(sisaTeks) ||
+        /(?:batas|penggunaan)\s+(mingguan|bulanan|harian)(\s+gratis)?/i.exec(sisaTeks);
+      if (mJenis) hasil.jenisLimit = jenisLimitDari(mJenis[0]);
+    }
+
+    /* Waktu reset: wajib mengandung angka agar label kosong tidak
+       terbaca sebagai tanggal. */
+    var polaReset = [
+      /(?:weekly|monthly|daily)?\s*limit\s+resets?\s+(?:on\s+)?([^\n;]{3,60})/i,
+      /resets?\s+(?:on\s+)?((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}[^\n.;]{0,40})/i,
+      /(?:batas\s+(?:mingguan|bulanan|harian)(?:\s+gratis)?\s+)?(?:reset|diatur ulang|berakhir)\s*(?:pada\s+|tanggal\s+|:\s*)?([^\n;]{3,60})/i
+    ];
+    for (var k = 0; k < polaReset.length && !hasil.reset; k++) {
+      var mR = polaReset[k].exec(sisaTeks);
+      if (mR && /\d/.test(mR[1])) {
+        hasil.reset = mR[1].replace(/\s+/g, " ").trim()
+          .replace(/\s+(and|dan)\s+.*$/i, "").slice(0, 60);
+      }
+    }
+
+    /* Plan hanya bila teksnya eksplisit, tidak ditebak dari limit. */
+    var mPlan = /(?:current plan|your plan|plan|paket(?:\s+saat ini)?|berlangganan)\s*[:\-]?\s*(free|gratis|plus|pro|premium|ultimate)\b/i.exec(asli) ||
+      /\b(free|plus|pro|premium|ultimate)\s+plan\b/i.exec(asli) ||
+      /paket\s+(gratis|plus|pro|premium|ultimate)\b/i.exec(asli);
+    if (mPlan) {
+      var namaPlan = mPlan[1].toLowerCase();
+      hasil.plan = namaPlan === "gratis" ? "Free" :
+        namaPlan.charAt(0).toUpperCase() + namaPlan.slice(1);
+    }
+
+    if (hasil.persenTerpakai == null && !hasil.tambahan) return null;
+    return hasil;
+  }
+
   var api = { AWAL_POLLING: AWAL_POLLING, AWAL_SUARA: AWAL_SUARA, AWAL_BERSIH: AWAL_BERSIH,
     STATUS: STATUS, PRIORITAS: PRIORITAS,
     parsePesan: parsePesan, bungkusSaya: bungkusSaya, bungkusLampiran: bungkusLampiran,
@@ -324,7 +464,7 @@
     AWAL_DM: AWAL_DM, bungkusDM: bungkusDM, parseDM: parseDM, adalahDM: adalahDM,
     cocokPengirim: cocokPengirim, lastSeenAgent: lastSeenAgent, statusAgent: statusAgent,
     waktuRelatif: waktuRelatif, estimasiToken: estimasiToken, aktivitasToken: aktivitasToken,
-    formatDurasi: formatDurasi, teksSesi: teksSesi };
+    formatDurasi: formatDurasi, teksSesi: teksSesi, parseUsageMuse: parseUsageMuse };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.MuseLogic = api;
 })(typeof window !== "undefined" ? window : globalThis);

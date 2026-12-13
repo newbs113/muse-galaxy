@@ -52,9 +52,9 @@ npm run build
 
 Hasilnya ada di folder `windows/dist/`:
 
-- `Muse Galaxy Setup 1.6.0.exe` — installer NSIS (bisa pilih folder
+- `Muse Galaxy Setup 1.6.1.exe` — installer NSIS (bisa pilih folder
   install, membuat shortcut Desktop dan Start Menu).
-- `Muse-Galaxy-Portable-1.6.0.exe` — versi portable, langsung jalan
+- `Muse-Galaxy-Portable-1.6.1.exe` — versi portable, langsung jalan
   tanpa install.
 
 Pilihan lain:
@@ -100,16 +100,23 @@ Catatan:
 - Office adalah visualisasi cermin status slot, bukan bukti agent bekerja
   sendiri.
 
-## Menu Agent, Token, dan sesi login (v1.6.0)
+## Menu Agent, Token, dan sesi login (v1.6.0, token otomatis v1.6.1)
 
 - **Menu Agent**: daftar semua agent dengan avatar, status (Bekerja /
   Siap / Idle / Belum masuk), dan last seen. Klik agent untuk chat
   pribadi terpisah; pesan pribadi memakai penanda `[[MG-DM:<slotId>]]`
   lewat server sinkron dan tidak tampil di room Muse Talk.
-- **Menu Token**: dashboard monitoring token per agent. Angka otomatis
-  adalah estimasi aktivitas dari pesan/quest (±4 karakter per token),
-  bukan kuota resmi Muse. Batas token, token terpakai, dan tanggal
-  reset bisa diisi manual per slot lewat Edit slot di menu Akun.
+- **Menu Token**: dashboard monitoring token per agent, dibaca
+  **otomatis** dari usage Muse (Settings > General) tiap slot yang
+  sudah login di aplikasi desktop — tanpa pengisian manual. Pembacaan
+  berjalan saat aplikasi mulai, slot dibuka, tiap ±30 menit, atau lewat
+  tombol **Baca ulang token**. Dashboard menampilkan persen limit
+  terpakai + sisa, jenis limit, waktu reset, token tambahan, plan bila
+  terbaca, dan status pembacaan (Membaca… / Terbaca jam / Gagal:
+  alasan). Estimasi aktivitas pesan/quest hanya info sekunder. Bila
+  slot belum login atau tampilan muse.ai berubah, pembacaan bisa gagal
+  dan dashboard menampilkan status gagal, bukan angka palsu. Di web
+  biasa pembacaan otomatis tidak tersedia.
 - **Menu Akun**: tiap kartu slot menampilkan sesi login (sejak kapan
   dan durasinya) yang tercatat saat slot ditandai masuk, avatar akun
   terdeteksi, atau slot dibuka dalam keadaan sudah masuk. Slot lama

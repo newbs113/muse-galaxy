@@ -18,6 +18,19 @@ function jalurWebapp() {
   return kandidat.find((p) => fs.existsSync(p)) || kandidat[0];
 }
 
+/* Parser usage bersama webapp (fungsi murni di logic.js) agar proses
+   utama dan renderer memakai aturan baca yang sama persis. */
+const MuseLogic = (() => {
+  const kandidat = [
+    path.join(__dirname, "webapp", "logic.js"),
+    path.join(__dirname, "..", "webapp", "logic.js")
+  ];
+  for (const p of kandidat) {
+    try { if (fs.existsSync(p)) return require(p); } catch (e) { /* coba berikutnya */ }
+  }
+  return null;
+})();
+
 let jendelaUtama = null;
 const jendelaSlot = new Map(); // slotId -> BrowserWindow
 const avatarTerakhir = new Map(); // slotId -> hash avatar terakhir yang dikirim
@@ -53,6 +66,7 @@ function bukaSlot(slotId, nama) {
     diagnostikAvatar.set(id, { dibukaPada: Date.now(), statusTerkirim: "" });
     ada.focus();
     jadwalkanPindaiAvatar(id, 800);
+    jadwalkanBacaUsage(id, 9000);
     return { ok: true, sudahTerbuka: true };
   }
   const win = new BrowserWindow({
@@ -80,12 +94,15 @@ function bukaSlot(slotId, nama) {
   jendelaSlot.set(id, win);
   diagnostikAvatar.set(id, { dibukaPada: Date.now(), statusTerkirim: "" });
   pantauAvatarSlot(id, win);
+  /* Token dibaca otomatis setelah pemindaian avatar awal. */
+  jadwalkanBacaUsage(id, 9000);
   return { ok: true, sudahTerbuka: false };
 }
 
 async function resetSlot(slotId) {
   const id = String(slotId || "slot").replace(/[^a-zA-Z0-9_-]/g, "");
   avatarTerakhir.delete(id);
+  usageDibatalkan.add(id);
   const win = jendelaSlot.get(id);
   if (win && !win.isDestroyed()) win.close();
   const ses = session.fromPartition("persist:slot-" + id);
@@ -388,6 +405,231 @@ function pantauAvatarSlot(id, win) {
   });
 }
 
+/* ---------- Baca token/usage otomatis per slot (v1.6.1) ----------
+   Jendela tersembunyi dengan partisi sesi slot itu sendiri membuka
+   muse.ai, membuka dialog Settings > General, dan hanya mengambil
+   baris teks yang relevan dengan usage/limit/token/reset/plan plus
+   elemen progressbar/meter. Tidak membaca kata sandi, cookie, token
+   auth, atau isi chat, dan tidak pernah mengklik Upgrade/Manage/
+   purchase/top-up/log out. Bila tampilan muse.ai berubah dan usage
+   tidak ditemukan, hasilnya gagal jujur — bukan angka karangan.
+   Pembacaan antre satu slot bergiliran, timeout ±25 detik per slot. */
+const antreUsage = [];
+const janjiUsage = new Map(); // slotId -> Promise hasil (dedupe)
+const usageDibatalkan = new Set();
+let sedangBacaUsage = false;
+
+function tidur(ms) { return new Promise((selesai) => setTimeout(selesai, ms)); }
+function denganTimeout(janji, ms, label) {
+  return Promise.race([janji, tidur(ms).then(() => {
+    const e = new Error(label || "timeout"); e.kodeUsage = "timeout"; throw e;
+  })]);
+}
+const SKRIP_KLIK_SETTINGS = `(function () {
+  var terlarang = /upgrade|manage|purchase|buy|top[- ]?up|log ?out|sign ?out|delete|hapus|keluar/i;
+  var kandidat = [];
+  document.querySelectorAll("button,a,[role='button'],[role='menuitem']").forEach(function (el) {
+    var r = el.getBoundingClientRect();
+    if (r.width < 8 || r.height < 8 || r.bottom < 0 || r.right < 0) return;
+    var gaya = getComputedStyle(el);
+    if (gaya.display === "none" || gaya.visibility === "hidden") return;
+    var label = [el.getAttribute("aria-label"), el.getAttribute("title"),
+      el.getAttribute("data-testid"), el.innerText || el.textContent || ""]
+      .filter(Boolean).join(" ").replace(/\\s+/g, " ").trim();
+    if (terlarang.test(label)) return;
+    var skor = 0;
+    if (/settings|pengaturan/i.test(label)) skor += 100;
+    else if (/\\bmenu\\b/i.test(label)) skor += 60;
+    else if (/account|akun|profile|profil/i.test(label)) skor += 35;
+    if (!skor) return;
+    if (r.left < 100) skor += 20;                 /* rail kiri */
+    if (r.top > innerHeight * 0.55) skor += 20;   /* bagian bawah rail */
+    if (r.width <= 72 && r.height <= 72) skor += 10;
+    kandidat.push({ el: el, skor: skor, label: label.slice(0, 60) });
+  });
+  kandidat.sort(function (a, b) { return b.skor - a.skor; });
+  if (!kandidat.length || kandidat[0].skor < 55) return { diklik: false };
+  kandidat[0].el.click();
+  return { diklik: true, label: kandidat[0].label };
+})()`;
+const SKRIP_PANE_GENERAL = `(function () {
+  var terlarang = /upgrade|manage|purchase|buy|top[- ]?up|log ?out|sign ?out|delete|hapus|keluar/i;
+  var cocok = null;
+  document.querySelectorAll("button,a,[role='tab'],[role='menuitem'],li,div,span").forEach(function (el) {
+    if (cocok) return;
+    var teks = (el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim();
+    if (!/^(general|umum)$/i.test(teks) || terlarang.test(teks)) return;
+    var r = el.getBoundingClientRect();
+    if (r.width < 8 || r.height < 8 || r.width > 420 || r.height > 90) return;
+    cocok = el;
+  });
+  if (cocok) { cocok.click(); return true; }
+  return false;
+})()`;
+/* Hanya baris relevan usage yang diambil dari halaman/dialog, bukan
+   seluruh isi halaman (chat tidak ikut terbaca). */
+const SKRIP_KUMPUL_USAGE = `(function () {
+  var dialog = document.querySelector("[role='dialog'],[aria-modal='true']");
+  var sumber = dialog || document.body;
+  var teksPenuh = (sumber && (sumber.innerText || sumber.textContent)) || "";
+  var kataKunci = /usage|limit|allowance|token|reset|plan|subscription|penggunaan|batas|kuota|paket|berlangganan|terpakai|tambahan/i;
+  var baris = teksPenuh.split(/\\n+/).map(function (b) { return b.replace(/\\s+/g, " ").trim(); })
+    .filter(Boolean);
+  var simpan = {};
+  baris.forEach(function (b, i) {
+    if (!kataKunci.test(b)) return;
+    for (var j = Math.max(0, i - 2); j <= Math.min(baris.length - 1, i + 2); j++) simpan[j] = true;
+  });
+  var relevan = baris.filter(function (_b, i) { return simpan[i]; }).join("\\n").slice(0, 8000);
+  var meter = [];
+  sumber.querySelectorAll("[role='progressbar'],[role='meter'],progress,meter").forEach(function (el) {
+    if (meter.length >= 12) return;
+    var konteks = [el.getAttribute("aria-label") || ""];
+    var kini = el;
+    for (var tingkat = 0; kini && tingkat < 4; tingkat++) {
+      var t = (kini.innerText || "").replace(/\\s+/g, " ").trim();
+      if (t && t.length <= 240) konteks.push(t);
+      kini = kini.parentElement;
+    }
+    meter.push({
+      now: el.getAttribute("aria-valuenow") != null ? el.getAttribute("aria-valuenow") : el.value,
+      min: el.getAttribute("aria-valuemin") != null ? el.getAttribute("aria-valuemin") : el.min,
+      max: el.getAttribute("aria-valuemax") != null ? el.getAttribute("aria-valuemax") : el.max,
+      teksSekitar: konteks.join(" ").slice(0, 300)
+    });
+  });
+  var tombolMasuk = false;
+  document.querySelectorAll("button,a").forEach(function (el) {
+    var t = (el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim();
+    if (/^(sign in|log in|masuk|login)$/i.test(t)) tombolMasuk = true;
+  });
+  return { teks: relevan, meter: meter, adaDialog: !!dialog, tombolMasuk: tombolMasuk,
+    url: location.href };
+})()`;
+
+async function muatHalamanUsage(win, url, batasWaktu) {
+  const sisa = batasWaktu - Date.now();
+  if (sisa <= 0) { const e = new Error("timeout"); e.kodeUsage = "timeout"; throw e; }
+  try {
+    await denganTimeout(win.loadURL(url), Math.min(12000, sisa), "timeout-muat");
+  } catch (e) {
+    /* Redirect/abort saat navigasi bukan selalu kegagalan: beri halaman
+       kesempatan selesai, lalu lanjut ke pengumpulan teks. */
+    if (e && e.kodeUsage === "timeout") throw e;
+    await tidur(1200);
+  }
+}
+async function jalankanSkripUsage(win, skrip, batasWaktu) {
+  const sisa = batasWaktu - Date.now();
+  if (sisa <= 0) { const e = new Error("timeout"); e.kodeUsage = "timeout"; throw e; }
+  return denganTimeout(win.webContents.executeJavaScript(skrip, true),
+    Math.min(6000, sisa), "timeout-skrip");
+}
+function parseHasilKumpul(kumpul) {
+  if (!MuseLogic || !kumpul) return null;
+  return MuseLogic.parseUsageMuse(kumpul.teks || "", kumpul.meter || []);
+}
+async function bacaUsageSatuSlot(id) {
+  const batasWaktu = Date.now() + 25000;
+  let win = null;
+  try {
+    if (usageDibatalkan.has(id)) return { ok: false, slotId: id, alasan: "dibatalkan" };
+    win = new BrowserWindow({
+      width: 1100, height: 820, show: false,
+      title: "Muse Galaxy — baca token",
+      backgroundColor: "#0b1026", autoHideMenuBar: true,
+      webPreferences: {
+        partition: "persist:slot-" + id,
+        contextIsolation: true, nodeIntegration: false, sandbox: true,
+        backgroundThrottling: false
+      }
+    });
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    win.webContents.on("will-navigate", (event, url) => {
+      if (!/^https:\/\/(www\.)?muse\.ai(\/|$)/.test(url)) event.preventDefault();
+    });
+    await muatHalamanUsage(win, "https://muse.ai", batasWaktu);
+    await tidur(2500);
+    let kumpul = null, usage = null, sumber = "";
+    try {
+      const klik = await jalankanSkripUsage(win, SKRIP_KLIK_SETTINGS, batasWaktu);
+      if (klik && klik.diklik) {
+        await tidur(1800);
+        try { await jalankanSkripUsage(win, SKRIP_PANE_GENERAL, batasWaktu); } catch (e) { /* pane mungkin sudah General */ }
+        await tidur(1400);
+      }
+    } catch (e) {
+      if (e && e.kodeUsage === "timeout") throw e;
+      /* Klik settings gagal: lanjut parse halaman apa adanya. */
+    }
+    kumpul = await jalankanSkripUsage(win, SKRIP_KUMPUL_USAGE, batasWaktu);
+    usage = parseHasilKumpul(kumpul);
+    if (usage) sumber = kumpul.adaDialog ? "settings" : "halaman";
+    if (!usage && Date.now() < batasWaktu - 4000) {
+      /* Cadangan: halaman subscription settings. */
+      try {
+        await muatHalamanUsage(win, "https://muse.ai/subscriptions", batasWaktu);
+        await tidur(2500);
+        const kumpul2 = await jalankanSkripUsage(win, SKRIP_KUMPUL_USAGE, batasWaktu);
+        const usage2 = parseHasilKumpul(kumpul2);
+        if (usage2) { usage = usage2; kumpul = kumpul2; sumber = "subscriptions"; }
+        else if (kumpul2 && kumpul2.tombolMasuk) kumpul = kumpul2;
+      } catch (e) {
+        if (e && e.kodeUsage === "timeout" && !usage) throw e;
+      }
+    }
+    if (usageDibatalkan.has(id)) return { ok: false, slotId: id, alasan: "dibatalkan" };
+    if (usage) {
+      return { ok: true, slotId: id, usage, sumber, dibacaPada: Date.now() };
+    }
+    return { ok: false, slotId: id,
+      alasan: kumpul && kumpul.tombolMasuk ? "belum-login" : "usage-tidak-ditemukan",
+      dibacaPada: Date.now() };
+  } catch (e) {
+    return { ok: false, slotId: id,
+      alasan: e && e.kodeUsage === "timeout" ? "timeout" : "gagal-muat",
+      dibacaPada: Date.now() };
+  } finally {
+    if (win && !win.isDestroyed()) win.destroy();
+  }
+}
+function prosesAntreUsage() {
+  if (sedangBacaUsage) return;
+  const berikut = antreUsage.shift();
+  if (!berikut) return;
+  sedangBacaUsage = true;
+  bacaUsageSatuSlot(berikut.id).then((hasil) => {
+    janjiUsage.delete(berikut.id);
+    berikut.selesai(hasil);
+  }).catch(() => {
+    janjiUsage.delete(berikut.id);
+    berikut.selesai({ ok: false, slotId: berikut.id, alasan: "gagal-muat", dibacaPada: Date.now() });
+  }).then(() => {
+    sedangBacaUsage = false;
+    prosesAntreUsage();
+  });
+}
+function bacaUsageSlot(slotId) {
+  const id = String(slotId || "slot").replace(/[^a-zA-Z0-9_-]/g, "");
+  usageDibatalkan.delete(id);
+  if (janjiUsage.has(id)) return janjiUsage.get(id);
+  const janji = new Promise((selesai) => {
+    antreUsage.push({ id, selesai });
+    prosesAntreUsage();
+  });
+  janjiUsage.set(id, janji);
+  return janji;
+}
+function jadwalkanBacaUsage(id, jedaMs) {
+  setTimeout(() => {
+    bacaUsageSlot(id).then((hasil) => {
+      if (jendelaUtama && !jendelaUtama.isDestroyed()) {
+        jendelaUtama.webContents.send("slot:usage", hasil);
+      }
+    });
+  }, jedaMs);
+}
+
 /* Isi brief ke kolom chat jendela slot yang terbuka (tidak menekan kirim;
    pengguna yang menekan kirim di slotnya). */
 async function broadcastKeSlot(teks, slotIds) {
@@ -437,6 +679,7 @@ async function broadcastKeSlot(teks, slotIds) {
 ipcMain.handle("slot:buka", (_e, slotId, nama) => bukaSlot(slotId, nama));
 ipcMain.handle("slot:reset", (_e, slotId) => resetSlot(slotId));
 ipcMain.handle("slot:broadcast", (_e, teks, slotIds) => broadcastKeSlot(teks, slotIds));
+ipcMain.handle("slot:baca-usage", (_e, slotId) => bacaUsageSlot(slotId));
 ipcMain.handle("slot:minta-avatar", (_e, slotId) => {
   const id = String(slotId || "slot").replace(/[^a-zA-Z0-9_-]/g, "");
   return pindaiAvatarSlot(id, true);

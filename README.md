@@ -88,15 +88,31 @@ ditampilkan di room Muse Talk, hanya di thread agent tujuan. Epoch
 bersih `[[MG-BERSIH]]` berlaku juga untuk DM. Tanpa server terkonfigurasi,
 DM hanya tersimpan lokal di perangkat ini.
 
-## Menu Token (revisi 6)
+## Menu Token (revisi 6, otomatis sejak v1.6.1)
 
-Dashboard monitoring token per agent dan total. Muse tidak menyediakan
-API token per akun ke aplikasi ini, jadi angka otomatis adalah
-**estimasi aktivitas** dari pesan dan quest yang aplikasi punya
-(±4 karakter per token) untuk hari ini, 7 hari, dan total — bukan kuota
-resmi Muse. Batas token, token terpakai, dan tanggal reset dapat diisi
-manual per slot lewat Edit slot di menu Akun (dari halaman usage Muse);
-dashboard lalu menampilkan progress bar persen dan sisa.
+Dashboard monitoring token per agent dan total, **tanpa pengisian
+manual**. Di aplikasi desktop, proses utama Electron membuka jendela
+tersembunyi dengan partisi sesi tiap slot, membuka dialog Settings >
+General di muse.ai, dan hanya membaca baris usage/limit/token/reset/
+plan plus elemen progressbar — tidak membaca kata sandi, cookie, token
+auth, atau isi chat, dan tidak mengklik Upgrade/Manage/top-up/log out.
+Bila dialog tidak ditemukan, dicoba parse halaman apa adanya lalu
+halaman `https://muse.ai/subscriptions`. Pembacaan antre satu slot
+bergiliran (timeout ±25 detik), berjalan saat aplikasi mulai untuk slot
+yang sudah masuk, saat slot dibuka, berkala ±30 menit, dan lewat tombol
+**Baca ulang token** di dashboard.
+
+Dashboard menampilkan per agent: progress persen limit utama terpakai +
+sisa, jenis limit, waktu reset, token tambahan (persen + sisa), plan
+bila terbaca, dan status pembacaan (Membaca… / Terbaca HH.MM / Belum
+terbaca / Gagal: alasan). Hasil terakhir disimpan lokal per slot;
+reset slot membersihkannya. Muse melaporkan usage terhadap allowance
+(persen limit), bukan saldo token eksak untuk limit utama. Bila slot
+belum login di aplikasi desktop atau tampilan muse.ai berubah,
+pembacaan bisa gagal dan dashboard menampilkan status gagal apa
+adanya, bukan angka karangan. Di web biasa pembacaan otomatis tidak
+tersedia. Estimasi aktivitas pesan+quest (±4 karakter per token)
+tetap ditampilkan sebagai info sekunder berlabel jelas.
 
 ## Sesi login di menu Akun (revisi 6)
 
@@ -111,7 +127,8 @@ karangan.
 
 ## Riwayat versi
 
-- **1.6.0** — revisi besar keenam: menu Agent (chat pribadi per agent dengan penanda DM `[[MG-DM:<slotId>]]`, status, last seen, avatar, badge belum dibaca), menu Token (dashboard estimasi token aktivitas + batas/pemakaian manual per slot), dan sesi login tiap agent di menu Akun.
+- **1.6.1** — patch revisi 6: token tiap agent dibaca otomatis dari usage Muse (Settings > General) per slot yang sudah login dan ditampilkan di dashboard menu Token saja; field isian manual batas/terpakai/reset dihapus.
+- **1.6.0** — revisi besar keenam: menu Agent (chat pribadi per agent dengan penanda DM `[[MG-DM:<slotId>]]`, status, last seen, avatar, badge belum dibaca), menu Token (dashboard monitoring token per slot), dan sesi login tiap agent di menu Akun.
 - **1.5.0** — revisi besar kelima: hapus semua history chat Muse Talk dari menu room, dengan percobaan `DELETE /api/messages` ke server dan fallback penanda bersih `[[MG-BERSIH]]` sebagai epoch yang menyembunyikan pesan/brief/quest lama di semua perangkat yang sinkron.
 - **1.4.1** — patch avatar: pemindai avatar slot diperkuat dengan fallback tangkapan elemen, avatar manual per slot, dan avatar Omega bawaan untuk slot Mastermind/Omega serta bubble pengirim Omega.
 - **1.4.0** — empat revisi besar: (1) tombol hapus semua quest, (2) avatar slot terintegrasi dari web app masing-masing, (3) Omega masuk room Muse Talk lewat server sinkronisasi, (4) auto-refresh Muse Talk/brief/quest dari server.
