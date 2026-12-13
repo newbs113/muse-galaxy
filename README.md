@@ -30,3 +30,10 @@ Panduan lengkap ada di `windows/PANDUAN-WINDOWS.md`.
 
 Login hanya dilakukan pengguna di halaman resmi muse.ai. Aplikasi ini
 tidak menyimpan kata sandi, token, atau kode verifikasi Muse.
+
+## Riwayat versi
+
+- **1.0.0** — rilis Windows pertama (installer NSIS + portable via GitHub Actions).
+- **1.4.0** — empat revisi besar: (1) tombol hapus semua quest, (2) avatar slot terintegrasi dari web app masing-masing, (3) Omega masuk room Muse Talk lewat server sinkronisasi, (4) auto-refresh Muse Talk/brief/quest dari server.
+
+Skema kenaikan versi: revisi/fitur besar menaikkan angka tengah (1.5.0, 1.6.0, dst), perbaikan kecil menaikkan angka terakhir (1.4.1, 1.4.2, dst).

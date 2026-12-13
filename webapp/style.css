@@ -26,6 +26,7 @@ body{font-family:"Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Aria
 .brand img{width:58px;height:58px;border-radius:16px;object-fit:cover;box-shadow:0 12px 28px rgba(124,58,237,.55),0 0 0 1px var(--garis)}
 .brand h1{font-size:19px;letter-spacing:3px;margin:0}
 .brand p{font-size:10px;letter-spacing:2px;color:var(--redup);margin:4px 0 0}
+.brand .versi-app{display:inline-block;margin-top:6px;padding:2px 8px;border:1px solid var(--garis);border-radius:999px;background:var(--kaca2);color:var(--teks);font-size:10px;font-weight:700;letter-spacing:1px}
 #nav{display:flex;flex-direction:column;gap:8px}
 #nav button{display:flex;align-items:center;gap:12px;padding:13px 16px;border-radius:16px;border:1px solid transparent;
   background:transparent;color:var(--teks);font-size:15px;cursor:pointer;text-align:left;transition:all .25s;transform-style:preserve-3d}

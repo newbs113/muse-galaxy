@@ -52,9 +52,9 @@ npm run build
 
 Hasilnya ada di folder `windows/dist/`:
 
-- `Muse Galaxy Setup 1.0.0.exe` — installer NSIS (bisa pilih folder
+- `Muse Galaxy Setup 1.4.0.exe` — installer NSIS (bisa pilih folder
   install, membuat shortcut Desktop dan Start Menu).
-- `Muse-Galaxy-Portable-1.0.0.exe` — versi portable, langsung jalan
+- `Muse-Galaxy-Portable-1.4.0.exe` — versi portable, langsung jalan
   tanpa install.
 
 Pilihan lain:
