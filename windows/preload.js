@@ -11,5 +11,10 @@ contextBridge.exposeInMainWorld("museGalaxy", {
     const pendengar = (_event, data) => callback(data);
     ipcRenderer.on("slot:avatar", pendengar);
     return () => ipcRenderer.removeListener("slot:avatar", pendengar);
+  },
+  onAvatarStatus: (callback) => {
+    const pendengar = (_event, data) => callback(data);
+    ipcRenderer.on("slot:avatar-status", pendengar);
+    return () => ipcRenderer.removeListener("slot:avatar-status", pendengar);
   }
 });

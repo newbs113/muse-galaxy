@@ -23,6 +23,7 @@ const jendelaSlot = new Map(); // slotId -> BrowserWindow
 const avatarTerakhir = new Map(); // slotId -> hash avatar terakhir yang dikirim
 const pemindaianAvatar = new Set(); // slotId yang sedang dipindai
 const timerAvatar = new Map(); // slotId -> {interval, timeouts:Set}
+const diagnostikAvatar = new Map(); // slotId -> {dibukaPada, statusTerkirim}
 
 function buatJendelaUtama() {
   jendelaUtama = new BrowserWindow({
@@ -49,6 +50,7 @@ function bukaSlot(slotId, nama) {
   const id = String(slotId || "slot").replace(/[^a-zA-Z0-9_-]/g, "");
   const ada = jendelaSlot.get(id);
   if (ada && !ada.isDestroyed()) {
+    diagnostikAvatar.set(id, { dibukaPada: Date.now(), statusTerkirim: "" });
     ada.focus();
     jadwalkanPindaiAvatar(id, 800);
     return { ok: true, sudahTerbuka: true };
@@ -74,8 +76,9 @@ function bukaSlot(slotId, nama) {
     shell.openExternal(url);
     return { action: "deny" };
   });
-  win.on("closed", () => jendelaSlot.delete(id));
+  win.on("closed", () => { jendelaSlot.delete(id); diagnostikAvatar.delete(id); });
   jendelaSlot.set(id, win);
+  diagnostikAvatar.set(id, { dibukaPada: Date.now(), statusTerkirim: "" });
   pantauAvatarSlot(id, win);
   return { ok: true, sudahTerbuka: false };
 }
@@ -99,35 +102,48 @@ async function resetSlot(slotId) {
    token, cookie, atau isi chat. Hasilnya diperkecil jadi data URL dan
    dikirim ke jendela utama untuk disimpan per slot. */
 const SKRIP_PEMINDAI_AVATAR = `(async function () {
-  function meta(el) {
-    var bagian = [];
+  function meta(el, url) {
+    var bagian = [url || ""];
     var kini = el;
-    for (var tingkat = 0; kini && tingkat < 4; tingkat++) {
-      ["alt", "title", "aria-label", "id", "data-testid", "role"].forEach(function (a) {
+    for (var tingkat = 0; kini && tingkat < 6; tingkat++) {
+      ["alt", "title", "aria-label", "id", "data-testid", "role", "href"].forEach(function (a) {
         var v = kini.getAttribute && kini.getAttribute(a);
         if (v) bagian.push(v);
       });
       if (typeof kini.className === "string" && kini.className) bagian.push(kini.className);
+      if (kini.tagName) bagian.push(kini.tagName);
       kini = kini.parentElement;
     }
-    var tautan = el.closest && el.closest("a");
-    if (tautan && tautan.getAttribute("href")) bagian.push(tautan.getAttribute("href"));
     return bagian.join(" ").toLowerCase();
+  }
+  function diChrome(el) {
+    return !!(el.closest && el.closest("header,nav,aside,[role='banner'],[role='navigation'],[class*='sidebar' i],[class*='header' i]"));
   }
   function skorKandidat(el, r, teksMeta) {
     var skor = 10;
-    if (/avatar|profile|profil|foto-profil|profile-picture|profile_picture/.test(teksMeta)) skor += 60;
-    else if (/account|akun|user|agent|pengguna/.test(teksMeta)) skor += 30;
-    if (/logo|favicon|wallpaper|banner|hero|background|emoji|sticker|badge|thumbnail|preview|attachment|lampiran|upload|screenshot|artifact/.test(teksMeta)) skor -= 90;
+    var kataKunci = /avatar|profile|profil|foto[- ]profil|profile[-_ ]picture|user[-_ ]picture|account[-_ ]picture|profile[-_ ]photo|user[-_ ]photo/.test(teksMeta);
+    if (kataKunci) skor += 60;
+    else if (/account|akun|user|agent|pengguna|member|persona|character/.test(teksMeta)) skor += 30;
+    if (/logo|favicon|wallpaper|banner|hero|emoji|sticker|badge|thumbnail|preview|attachment|lampiran|upload|screenshot|artifact|og-image|cover/.test(teksMeta)) skor -= 90;
     var rasio = r.width / Math.max(1, r.height);
-    if (rasio > 0.75 && rasio < 1.33) skor += 15;
-    var radius = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
-    if (radius >= Math.min(r.width, r.height) * 0.4) skor += 25;
-    if (r.width >= 24 && r.width <= 180 && r.height >= 24 && r.height <= 180) skor += 15;
-    else if (r.width > 260 || r.height > 260) skor -= 25;
-    if (r.top < 220 || r.left < 340) skor += 10;
-    if (el.closest && el.closest("button,a")) skor += 10;
-    return skor;
+    var persegi = rasio > 0.75 && rasio < 1.33;
+    if (persegi) skor += 15;
+    var radiusTeks = String(getComputedStyle(el).borderTopLeftRadius || "0");
+    var radius = parseFloat(radiusTeks) || 0;
+    var membulat = radiusTeks.indexOf("%") >= 0 ? radius >= 40
+      : radius >= Math.min(r.width, r.height) * 0.4;
+    if (membulat) skor += 25;
+    if (r.width >= 20 && r.width <= 200 && r.height >= 20 && r.height <= 200) skor += 15;
+    else if (r.width > 280 || r.height > 280) skor -= 30;
+    if (diChrome(el)) skor += 15;
+    else if (r.top < 220 || r.left < 340) skor += 8;
+    var interaktif = !!(el.closest && el.closest("button,a,[role='button']"));
+    if (interaktif) skor += 10;
+    /* Kandidat generik (tanpa kata kunci) hanya layak bila bentuknya
+       meyakinkan: persegi + membulat + di chrome/interaktif. Ini menahan
+       logo dan gambar chat besar yang kebetulan persegi. */
+    var layak = kataKunci || (persegi && membulat && (diChrome(el) || interaktif));
+    return { skor: skor, layak: layak };
   }
   function terlihat(el, r) {
     if (r.width < 16 || r.height < 16 || r.width > 420 || r.height > 420) return false;
@@ -138,7 +154,7 @@ const SKRIP_PEMINDAI_AVATAR = `(async function () {
   function urlDariSrcset(srcset) {
     var terbaik = "", lebarTerbaik = -1;
     String(srcset || "").split(",").forEach(function (bagian) {
-      var potong = bagian.trim().split(/\\s+/);
+      var potong = bagian.trim().split(/\s+/);
       if (!potong[0]) return;
       var lebar = parseInt((potong[1] || "").replace(/[^0-9]/g, ""), 10) || 0;
       var nilai = lebar && lebar <= 512 ? lebar : (lebar ? 512 - Math.min(400, lebar - 512) : 1);
@@ -147,63 +163,77 @@ const SKRIP_PEMINDAI_AVATAR = `(async function () {
     return terbaik;
   }
   var kandidat = [];
+  function tambah(el, url, dataUrl) {
+    var r = el.getBoundingClientRect();
+    if (!terlihat(el, r)) return;
+    var hasil = skorKandidat(el, r, meta(el, url));
+    if (!hasil.layak || hasil.skor < 48) return;
+    kandidat.push({ url: url || undefined, dataUrl: dataUrl || undefined, skor: hasil.skor,
+      lebar: Math.round(r.width), tinggi: Math.round(r.height),
+      rect: { x: Math.round(r.left), y: Math.round(r.top),
+        width: Math.round(r.width), height: Math.round(r.height) } });
+  }
   document.querySelectorAll("img").forEach(function (img) {
-    var r = img.getBoundingClientRect();
-    if (!terlihat(img, r)) return;
     var url = urlDariSrcset(img.getAttribute("srcset")) || img.currentSrc || img.src || "";
-    if (!url || /^data:image\\/svg/i.test(url)) return;
     if (img.naturalWidth && img.naturalHeight) {
       var rasioAsli = img.naturalWidth / img.naturalHeight;
       if (rasioAsli < 0.5 || rasioAsli > 2) return;
     }
-    kandidat.push({ url: url, skor: skorKandidat(img, r, meta(img)),
-      lebar: Math.round(r.width), tinggi: Math.round(r.height) });
+    /* URL kosong/SVG tetap jadi kandidat tangkapan layar elemen. */
+    tambah(img, url);
   });
-  document.querySelectorAll("div,span,button,a").forEach(function (el) {
+  document.querySelectorAll("video[poster]").forEach(function (video) {
+    tambah(video, video.getAttribute("poster") || "");
+  });
+  document.querySelectorAll("svg image").forEach(function (gambar) {
+    var url = gambar.getAttribute("href") || gambar.getAttribute("xlink:href") || "";
+    tambah(gambar, url);
+  });
+  document.querySelectorAll("div,span,button,a,li,figure,header,nav,aside").forEach(function (el) {
     var latar = getComputedStyle(el).backgroundImage || "";
-    var cocok = latar.match(/url\\(["']?([^"')]+)["']?\\)/);
-    if (!cocok) return;
-    var r = el.getBoundingClientRect();
-    if (!terlihat(el, r)) return;
-    kandidat.push({ url: cocok[1], skor: skorKandidat(el, r, meta(el)),
-      lebar: Math.round(r.width), tinggi: Math.round(r.height) });
+    var cocok = latar.match(/url\(["']?([^"')]+)["']?\)/);
+    if (cocok) tambah(el, cocok[1]);
   });
   document.querySelectorAll("canvas").forEach(function (kanvas) {
     var r = kanvas.getBoundingClientRect();
     if (!terlihat(kanvas, r)) return;
-    var skor = skorKandidat(kanvas, r, meta(kanvas));
-    if (skor < 55) return;
-    try {
-      kandidat.push({ dataUrl: kanvas.toDataURL("image/png"), skor: skor,
-        lebar: Math.round(r.width), tinggi: Math.round(r.height) });
-    } catch (e) { /* kanvas tercemar CORS: lewati */ }
+    var hasil = skorKandidat(kanvas, r, meta(kanvas, ""));
+    if (!hasil.layak || hasil.skor < 48) return;
+    var dataUrl;
+    try { dataUrl = kanvas.toDataURL("image/png"); } catch (e) { dataUrl = undefined; }
+    kandidat.push({ dataUrl: dataUrl, skor: hasil.skor,
+      lebar: Math.round(r.width), tinggi: Math.round(r.height),
+      rect: { x: Math.round(r.left), y: Math.round(r.top),
+        width: Math.round(r.width), height: Math.round(r.height) } });
   });
   kandidat.sort(function (a, b) { return b.skor - a.skor; });
-  var hasil = [];
-  var terlihatUrl = {};
-  for (var i = 0; i < kandidat.length && hasil.length < 6; i++) {
+  var hasilAkhir = [];
+  var terlihatKunci = {};
+  for (var i = 0; i < kandidat.length && hasilAkhir.length < 8; i++) {
     var k = kandidat[i];
-    if (k.skor < 55) continue;
-    var kunci = k.dataUrl ? "data:" + k.dataUrl.length : k.url;
-    if (terlihatUrl[kunci]) continue;
-    terlihatUrl[kunci] = true;
+    var kunci = k.url || (k.dataUrl ? "data:" + k.dataUrl.length
+      : "rect:" + k.rect.x + "," + k.rect.y + "," + k.rect.width + "x" + k.rect.height);
+    if (terlihatKunci[kunci]) continue;
+    terlihatKunci[kunci] = true;
     if (k.url && k.url.indexOf("blob:") === 0) {
       try {
         var respon = await fetch(k.url);
         var blob = await respon.blob();
-        if (blob.size > 614400 || !/^image\\/(png|jpeg|webp|gif)$/.test(blob.type)) continue;
-        k.dataUrl = await new Promise(function (selesai, gagal) {
-          var pembaca = new FileReader();
-          pembaca.onload = function () { selesai(pembaca.result); };
-          pembaca.onerror = gagal;
-          pembaca.readAsDataURL(blob);
-        });
-        delete k.url;
-      } catch (e) { continue; }
+        if (blob.size <= 614400 && /^image\/(png|jpeg|webp|gif)$/.test(blob.type)) {
+          k.dataUrl = await new Promise(function (selesai, gagal) {
+            var pembaca = new FileReader();
+            pembaca.onload = function () { selesai(pembaca.result); };
+            pembaca.onerror = gagal;
+            pembaca.readAsDataURL(blob);
+          });
+          delete k.url;
+        }
+        /* Blob gagal dibaca: kandidat dipertahankan untuk capturePage. */
+      } catch (e) { /* lanjut ke capturePage di proses utama */ }
     }
-    hasil.push(k);
+    hasilAkhir.push(k);
   }
-  return hasil;
+  return hasilAkhir;
 })()`;
 
 function perkecilAvatar(buffer, tipe) {
@@ -251,6 +281,39 @@ async function unduhKandidatAvatar(win, kandidat) {
   return perkecilAvatar(buffer, tipe);
 }
 
+/* Fallback: potret elemen kandidat apa adanya dari halaman slot. Jalan
+   keluar bila unduhan gagal (blob/CORS/tipe ditolak, mis. SVG), karena
+   yang ditangkap adalah piksel yang memang tampil di halaman. */
+async function tangkapKandidatAvatar(win, kandidat) {
+  const r = kandidat && kandidat.rect;
+  if (!r || r.width < 16 || r.height < 16 || r.width > 420 || r.height > 420) return null;
+  const isi = win.getContentSize();
+  const x = Math.max(0, Math.min(r.x, isi[0] - 1));
+  const y = Math.max(0, Math.min(r.y, isi[1] - 1));
+  const rect = { x, y,
+    width: Math.max(1, Math.min(r.width, isi[0] - x)),
+    height: Math.max(1, Math.min(r.height, isi[1] - y)) };
+  const gambar = await win.webContents.capturePage(rect);
+  if (!gambar || gambar.isEmpty()) return null;
+  return perkecilAvatar(gambar.toPNG(), "image/png");
+}
+
+function kirimDiagnostikAvatar(id, status, berubah) {
+  let catatan = diagnostikAvatar.get(id);
+  if (!catatan) {
+    catatan = { dibukaPada: Date.now(), statusTerkirim: "" };
+    diagnostikAvatar.set(id, catatan);
+  }
+  if (catatan.statusTerkirim === status) return;
+  /* "Belum ditemukan" baru dilaporkan setelah halaman sempat termuat,
+     supaya pemindaian awal yang terlalu dini tidak memicu toast palsu. */
+  if (status === "belum-ditemukan" && Date.now() - catatan.dibukaPada < 6000) return;
+  if (!jendelaUtama || jendelaUtama.isDestroyed()) return;
+  catatan.statusTerkirim = status;
+  jendelaUtama.webContents.send("slot:avatar-status",
+    { slotId: id, status, berubah: !!berubah, pada: Date.now() });
+}
+
 async function pindaiAvatarSlot(id, paksa) {
   const win = jendelaSlot.get(id);
   if (!win || win.isDestroyed() || pemindaianAvatar.has(id)) return { ok: false };
@@ -263,17 +326,26 @@ async function pindaiAvatarSlot(id, paksa) {
     for (const k of kandidat || []) {
       let dataUrl = null;
       try { dataUrl = await unduhKandidatAvatar(win, k); } catch (e) { dataUrl = null; }
+      if (!dataUrl) {
+        try { dataUrl = await tangkapKandidatAvatar(win, k); } catch (e) { dataUrl = null; }
+      }
       if (!dataUrl) continue;
       const hash = crypto.createHash("sha256").update(dataUrl).digest("hex");
-      if (!paksa && avatarTerakhir.get(id) === hash) return { ok: true, berubah: false };
+      const berubah = avatarTerakhir.get(id) !== hash;
+      if (!paksa && !berubah) {
+        kirimDiagnostikAvatar(id, "ditemukan", false);
+        return { ok: true, berubah: false };
+      }
       if (jendelaUtama && !jendelaUtama.isDestroyed()) {
         jendelaUtama.webContents.send("slot:avatar",
           { slotId: id, avatar: dataUrl, diambilPada: Date.now() });
         avatarTerakhir.set(id, hash);
-        return { ok: true, berubah: true };
+        kirimDiagnostikAvatar(id, "ditemukan", berubah);
+        return { ok: true, berubah };
       }
       return { ok: false, alasan: "jendela-utama-tidak-ada" };
     }
+    kirimDiagnostikAvatar(id, "belum-ditemukan", false);
     return { ok: false, alasan: "avatar-tidak-ditemukan" };
   } catch (e) {
     return { ok: false, alasan: "gagal-pindai" };

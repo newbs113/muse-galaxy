@@ -281,17 +281,35 @@ function statusSlotTeks(s) {
   if (s.statusMasuk) return '<span class="titik">●</span> ' + t.sudahMasuk + (s.terakhir ? " • " + t.diam + " " + jam(s.terakhir) : "");
   return "○ " + t.belumMasuk;
 }
-function avatarValid(s) {
-  // Hanya data URL gambar raster dari proses utama Electron yang ditampilkan.
-  return !!(s && typeof s.avatar === "string" &&
-    /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(s.avatar) &&
-    s.avatar.length < 900000);
+var AVATAR_OMEGA = "assets/omega.webp";
+function avatarDataValid(nilai) {
+  // Hanya data URL gambar raster yang ditampilkan (pindai/manual).
+  return !!(typeof nilai === "string" &&
+    /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(nilai) &&
+    nilai.length < 900000);
+}
+function avatarValid(s) { return !!(s && avatarDataValid(s.avatar)); }
+function slotOmega(s) {
+  if (!s) return false;
+  var nama = String(s.nama || "").trim().toLowerCase();
+  return s.peran === "Mastermind" || nama === "omega" || nama === "mastermind";
+}
+/* Urutan menang: avatar manual unggahan Joe, lalu hasil pindai akun,
+   lalu avatar Omega bawaan khusus slot Mastermind/Omega. Slot lain
+   tidak pernah memakai avatar Omega. */
+function avatarSlot(s) {
+  if (!s) return null;
+  if (avatarDataValid(s.avatarManual)) return { src: s.avatarManual, judul: "Avatar manual slot ini" };
+  if (avatarValid(s)) return { src: s.avatar, judul: "Avatar dari akun Muse slot ini" };
+  if (slotOmega(s)) return { src: AVATAR_OMEGA, judul: "Avatar Omega" };
+  return null;
 }
 function avatarHTML(s, kecil) {
   var warna = warnaSlot(s);
-  if (avatarValid(s)) {
-    return '<div class="avatar avatar-foto" title="Avatar dari akun Muse slot ini">' +
-      '<img class="avatar-img" src="' + esc(s.avatar) + '" alt="">' +
+  var foto = avatarSlot(s);
+  if (foto) {
+    return '<div class="avatar avatar-foto" title="' + esc(foto.judul) + '">' +
+      '<img class="avatar-img" src="' + esc(foto.src) + '" alt="">' +
       (s.badge ? '<span class="badge-angka">' + s.badge + "</span>" : "") + "</div>";
   }
   if (!s.statusMasuk && !kecil) return '<div class="avatar kosong">+</div>';
@@ -342,9 +360,34 @@ function bukaSlot(s) {
 function resetSlot(s) {
   if (!confirm("Reset slot " + s.nama + "? Status masuk, avatar tersimpan, dan penanda lokal slot ini dibersihkan. Akun Muse-nya tidak terhapus.")) return;
   s.statusMasuk = false; s.bekerja = false; s.badge = 0;
-  delete s.avatar; delete s.avatarDiperbarui;
+  delete s.avatar; delete s.avatarDiperbarui; delete s.avatarManual;
   if (window.museGalaxy && window.museGalaxy.resetSlot) window.museGalaxy.resetSlot(s.id);
   simpanSemua(); renderSemua(); toast("Slot " + s.nama + " direset.");
+}
+/* Perkecil gambar unggahan avatar manual: potong persegi tengah,
+   maks 256x256, hasil data URL PNG/JPEG yang aman disimpan lokal. */
+function perkecilGambarUnggahan(berkas, selesai) {
+  if (!berkas || !/^image\//.test(berkas.type || "")) { selesai(null); return; }
+  var url = URL.createObjectURL(berkas);
+  var img = new Image();
+  img.onload = function () {
+    try {
+      var sisi = Math.min(img.naturalWidth, img.naturalHeight);
+      if (!sisi) { selesai(null); return; }
+      var target = Math.min(256, sisi);
+      var kanvas = document.createElement("canvas");
+      kanvas.width = target; kanvas.height = target;
+      var ctx = kanvas.getContext("2d");
+      ctx.drawImage(img, (img.naturalWidth - sisi) / 2, (img.naturalHeight - sisi) / 2,
+        sisi, sisi, 0, 0, target, target);
+      var dataUrl = kanvas.toDataURL("image/png");
+      if (dataUrl.length > 450000) dataUrl = kanvas.toDataURL("image/jpeg", 0.85);
+      selesai(avatarDataValid(dataUrl) ? dataUrl : null);
+    } catch (e) { selesai(null); }
+    URL.revokeObjectURL(url);
+  };
+  img.onerror = function () { URL.revokeObjectURL(url); selesai(null); };
+  img.src = url;
 }
 function dialogSlot(s) {
   var baru = !s;
@@ -358,16 +401,48 @@ function dialogSlot(s) {
     }).join("") + "</select></label>" +
     '<label>Email akun (catatan saja)<input id="f-email" value="' + esc(s.email || "") + '" placeholder="nama@email.com"></label>' +
     '<label><input type="checkbox" id="f-masuk"' + (s.statusMasuk ? " checked" : "") + ' style="width:auto"> Sudah masuk (penanda manual di web)</label>' +
+    '<label>Avatar manual (menang atas hasil pindai akun)' +
+    '<input type="file" id="f-avatar-manual" accept="image/*"></label>' +
+    '<div id="f-avatar-pratinjau">' + avatarHTML(s, true) + "</div>" +
+    '<p class="redup" id="f-avatar-keterangan">' +
+    (avatarDataValid(s.avatarManual) ? "Avatar manual aktif. Unggah gambar lain untuk mengganti, atau hapus untuk kembali ke avatar hasil pindai."
+      : "Belum ada avatar manual; unggah gambar bila avatar akun belum terdeteksi otomatis.") + "</p>" +
+    (avatarDataValid(s.avatarManual)
+      ? '<div class="baris-tombol"><button class="btn bahaya" id="f-avatar-hapus" type="button">Hapus avatar manual</button></div>' : "") +
     '<div class="baris-tombol"><button class="btn utama" id="f-simpan">Simpan</button>' +
     (baru ? "" : '<button class="btn bahaya" id="f-hapus">Hapus slot</button>') +
     '<button class="btn" id="f-batal">Batal</button></div>'
   );
   $("f-batal").onclick = tutupModal;
+  var avatarManualBaru; // undefined = tidak diubah, null = dihapus, string = data URL baru
+  $("f-avatar-manual").onchange = function () {
+    var berkas = this.files && this.files[0];
+    if (!berkas) return;
+    perkecilGambarUnggahan(berkas, function (dataUrl) {
+      if (!dataUrl) { toast("Gambar avatar tidak bisa dibaca."); return; }
+      avatarManualBaru = dataUrl;
+      $("f-avatar-pratinjau").innerHTML =
+        '<div class="avatar avatar-foto"><img class="avatar-img" src="' + dataUrl + '" alt=""></div>';
+      $("f-avatar-keterangan").textContent =
+        "Avatar manual baru siap; tekan Simpan untuk memasangnya.";
+    });
+  };
+  var btnHapusAvatar = $("f-avatar-hapus");
+  if (btnHapusAvatar) btnHapusAvatar.onclick = function () {
+    avatarManualBaru = null;
+    $("f-avatar-pratinjau").innerHTML = avatarHTML(
+      { nama: s.nama, peran: s.peran, avatar: s.avatar, statusMasuk: s.statusMasuk, badge: 0 }, true);
+    $("f-avatar-keterangan").textContent =
+      "Avatar manual akan dihapus saat Simpan; slot kembali ke avatar hasil pindai.";
+    btnHapusAvatar.remove();
+  };
   $("f-simpan").onclick = function () {
     var nama = $("f-nama").value.trim();
     if (!nama) { toast("Nama slot wajib diisi."); return; }
     s.nama = nama; s.peran = $("f-peran").value; s.email = $("f-email").value.trim();
     s.statusMasuk = $("f-masuk").checked;
+    if (avatarManualBaru === null) delete s.avatarManual;
+    else if (typeof avatarManualBaru === "string") s.avatarManual = avatarManualBaru;
     if (baru) state.slots.push(s);
     simpanSemua(); tutupModal(); renderSemua(); toast("Slot " + nama + " tersimpan.");
   };
@@ -541,11 +616,18 @@ function renderRoom() {
       return '<span class="mention">' + x + "</span>";
     });
     if (p.isi.indexOf(L.AWAL_POLLING) === 0) isi = renderPolling(p.isi);
-    return '<div class="baris-pesan' + (p.saya ? " saya" : "") + '">' +
-      (p.saya ? "" : (slot ? avatarHTML(slot, true) :
-        '<div class="avatar" style="background:radial-gradient(circle at 32% 28%,#fff8,' +
+    var avatarPengirim = "";
+    if (!p.saya) {
+      if (String(m.sender || "").trim().toLowerCase() === "omega") {
+        avatarPengirim = '<div class="avatar avatar-foto" title="Avatar Omega">' +
+          '<img class="avatar-img" src="' + AVATAR_OMEGA + '" alt=""></div>';
+      } else if (slot) avatarPengirim = avatarHTML(slot, true);
+      else avatarPengirim = '<div class="avatar" style="background:radial-gradient(circle at 32% 28%,#fff8,' +
         namaWarna(nama) + ' 50%,' + namaWarna(nama) + ')">' +
-        esc(nama.charAt(0).toUpperCase()) + "</div>")) +
+        esc(nama.charAt(0).toUpperCase()) + "</div>";
+    }
+    return '<div class="baris-pesan' + (p.saya ? " saya" : "") + '">' +
+      avatarPengirim +
       '<div><div class="meta-pesan"><b style="color:' + (p.saya ? "#c4b5fd" : namaWarna(nama)) + '">' + esc(nama) + "</b>" +
       (peran && !p.saya ? '<span class="badge-peran">' + esc(peran) + "</span>" : "") +
       '<span class="jam">' + jam(m.createdAt) + (p.target ? " • ke " + esc(p.target) : "") + "</span></div>" +
@@ -897,15 +979,27 @@ if (window.museGalaxy && window.museGalaxy.onAvatarSlot) {
     var s = slotById(data.slotId);
     if (!s || !avatarValid({ avatar: data.avatar })) return;
     var baru = s.avatar !== data.avatar;
-    var pertama = !avatarValid(s);
     s.avatar = data.avatar;
     s.avatarDiperbarui = data.diambilPada || Date.now();
     s.statusMasuk = true;
-    if (baru) {
-      simpanSemua(); renderSlot(); renderRoom(); renderMonitor(); dataOffice();
-      if (pertama) toast("Avatar slot " + s.nama + " tersinkron dari akun Muse-nya.");
-    }
+    if (baru) simpanSemua(), renderSlot(), renderRoom(), renderMonitor(), dataOffice();
   });
+  if (window.museGalaxy.onAvatarStatus) {
+    window.museGalaxy.onAvatarStatus(function (data) {
+      if (!data || !data.slotId) return;
+      var s = slotById(data.slotId);
+      if (!s) return;
+      if (data.status === "ditemukan") {
+        if (data.berubah && !avatarDataValid(s.avatarManual)) {
+          toast("Avatar slot " + s.nama + " ditemukan dan terpasang.");
+        }
+      } else if (data.status === "belum-ditemukan" &&
+          !avatarDataValid(s.avatarManual) && !avatarValid(s)) {
+        toast("Avatar slot " + s.nama + " belum terdeteksi dari akunnya. " +
+          "Bisa unggah manual lewat Edit slot.");
+      }
+    });
+  }
   if (window.museGalaxy.mintaAvatar) {
     state.slots.forEach(function (s) { window.museGalaxy.mintaAvatar(s.id); });
   }
