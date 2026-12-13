@@ -1,0 +1,686 @@
+/* Muse Galaxy web — aplikasi utama. Data lokal di localStorage,
+   sinkron ke server PythonAnywhere yang sama dengan Android bila diatur. */
+"use strict";
+var L = window.MuseLogic;
+var WARNA = ["#7c3aed", "#0d9488", "#db2777", "#2563eb", "#d97706", "#059669", "#9333ea", "#0891b2"];
+var WALLPAPER = [
+  ["istana-galaksi", "Istana Galaksi"], ["hutan-ajaib", "Hutan Ajaib"], ["naga-api", "Naga Api"],
+  ["istana-bawah-laut", "Istana Bawah Laut"], ["kota-neon", "Kota Neon"], ["kuil-langit", "Kuil Langit"],
+  ["kastel-bulan", "Kastel Bulan"], ["oasis-gurun", "Oasis Gurun"]
+];
+var TEKS = {
+  id: { belumMasuk: "Belum masuk", sudahMasuk: "Sudah masuk", diam: "Diam, terakhir", bekerja: "Bekerja…",
+    bukaSlot: "Buka Slot", kirimBrief: "Kirim Brief", slotBaru: "Slot baru" },
+  en: { belumMasuk: "Not signed in", sudahMasuk: "Signed in", diam: "Idle, last", bekerja: "Working…",
+    bukaSlot: "Open Slot", kirimBrief: "Send Brief", slotBaru: "New slot" }
+};
+
+function muat(kunci, bawaan) {
+  try { var v = localStorage.getItem("museGalaxy." + kunci); return v ? JSON.parse(v) : bawaan; }
+  catch (e) { return bawaan; }
+}
+function simpan(kunci, nilai) { localStorage.setItem("museGalaxy." + kunci, JSON.stringify(nilai)); }
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 9); }
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+function jam(ts) {
+  var d = new Date(ts || Date.now());
+  return String(d.getHours()).padStart(2, "0") + "." + String(d.getMinutes()).padStart(2, "0");
+}
+function $(id) { return document.getElementById(id); }
+function toast(pesan) {
+  var t = $("toast"); t.textContent = pesan; t.classList.remove("tersembunyi");
+  clearTimeout(t._timer); t._timer = setTimeout(function () { t.classList.add("tersembunyi"); }, 3200);
+}
+
+var state = {
+  slots: muat("slots", []),
+  quests: muat("quests", []),
+  pesan: muat("pesan", []),
+  pengaturan: muat("pengaturan", { bahasa: "id", tampilan: "grid", tema: "aurora", wallpaper: "gradien", namaSaya: "Joe" }),
+  server: muat("server", { url: "", token: "" }),
+  lampiranLokal: {}
+};
+function teks() { return TEKS[state.pengaturan.bahasa] || TEKS.id; }
+function slotById(id) { return state.slots.find(function (s) { return s.id === id; }); }
+function warnaSlot(s) { return s.warna || WARNA[Math.abs(hash(s.id)) % WARNA.length]; }
+function hash(s) { var h = 0; for (var i = 0; i < String(s).length; i++) h = (h * 31 + String(s).charCodeAt(i)) | 0; return h; }
+function simpanSemua() {
+  simpan("slots", state.slots); simpan("quests", state.quests);
+  simpan("pesan", state.pesan.slice(-300)); simpan("pengaturan", state.pengaturan); simpan("server", state.server);
+}
+
+/* ---------- Server sinkronisasi ---------- */
+function serverSiap() { return /^https?:\/\//.test(state.server.url) && !!state.server.token; }
+function api(metode, path, body) {
+  return fetch(state.server.url.replace(/\/+$/, "") + path, {
+    method: metode,
+    headers: { "X-Access-Token": state.server.token, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined
+  }).then(function (r) {
+    return r.json().catch(function () { return {}; }).then(function (j) {
+      if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+      return j;
+    });
+  });
+}
+function statusServerUI(ok, pesan) {
+  var el = $("status-server");
+  el.textContent = pesan; el.classList.toggle("ok", !!ok);
+}
+function kirimPesanServer(sender, role, kind, text) {
+  if (!serverSiap()) return Promise.resolve(null);
+  return api("POST", "/api/messages", { sender: sender, role: role, kind: kind, text: text })
+    .catch(function (e) { toast("Gagal kirim ke server: " + e.message); return null; });
+}
+function muatDariServer() {
+  if (!serverSiap()) { toast("Atur URL + token server dulu di Pengaturan."); return Promise.resolve(false); }
+  return api("GET", "/api/messages").then(function (j) {
+    var dariServer = j.messages || [];
+    var questMap = {};
+    state.quests.forEach(function (q) { questMap[q.id] = q; });
+    var pesanRoom = [];
+    dariServer.forEach(function (m) {
+      if (L.adalahQuest(m.text)) {
+        var q = L.decodeQuest(m.text);
+        if (q && (!questMap[q.id] || q.diubah > questMap[q.id].diubah)) questMap[q.id] = q;
+      } else pesanRoom.push(m);
+    });
+    state.quests = Object.values(questMap).sort(function (a, b) { return b.dibuat - a.dibuat; });
+    if (pesanRoom.length) state.pesan = pesanRoom;
+    simpanSemua(); renderSemua();
+    statusServerUI(true, "Terhubung ✓ " + state.server.url.replace(/^https?:\/\//, ""));
+    toast("Data dimuat dari server.");
+    return true;
+  }).catch(function (e) {
+    statusServerUI(false, "Server gagal: " + e.message);
+    toast("Gagal memuat dari server: " + e.message);
+    return false;
+  });
+}
+
+/* ---------- Navigasi tab ---------- */
+var tabAktif = "akun";
+function pindahTab(nama) {
+  tabAktif = nama;
+  document.querySelectorAll("#nav button").forEach(function (b) {
+    b.classList.toggle("aktif", b.dataset.tab === nama);
+  });
+  document.querySelectorAll(".tab").forEach(function (s) {
+    s.classList.toggle("aktif", s.id === "tab-" + nama);
+  });
+  if (nama === "office") mulaiOffice(); else window.MuseOffice.berhenti();
+  if (nama === "talk") { renderRoom(); gulirRoom(); }
+}
+document.querySelectorAll("#nav button").forEach(function (b) {
+  b.addEventListener("click", function () { pindahTab(b.dataset.tab); });
+});
+
+/* Efek tilt 3D kartu mengikuti mouse */
+document.addEventListener("mousemove", function (e) {
+  var kartu = e.target.closest ? e.target.closest(".kartu,.kartu-slot,.kotak") : null;
+  document.querySelectorAll(".tilt-aktif").forEach(function (el) {
+    if (el !== kartu) { el.style.transform = ""; el.classList.remove("tilt-aktif"); }
+  });
+  if (!kartu || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  var r = kartu.getBoundingClientRect();
+  var rx = ((e.clientY - r.top) / r.height - .5) * -5;
+  var ry = ((e.clientX - r.left) / r.width - .5) * 6;
+  kartu.classList.add("tilt-aktif");
+  kartu.style.transform = "perspective(900px) rotateX(" + rx + "deg) rotateY(" + ry + "deg) translateY(-4px)";
+});
+
+/* ---------- Akun / Slot ---------- */
+function statusSlotTeks(s) {
+  var t = teks();
+  if (s.bekerja) return '<span class="titik">●</span> ' + t.bekerja;
+  if (s.statusMasuk) return '<span class="titik">●</span> ' + t.sudahMasuk + (s.terakhir ? " • " + t.diam + " " + jam(s.terakhir) : "");
+  return "○ " + t.belumMasuk;
+}
+function avatarHTML(s, kecil) {
+  var warna = warnaSlot(s);
+  if (!s.statusMasuk && !kecil) return '<div class="avatar kosong">+</div>';
+  return '<div class="avatar" style="background:radial-gradient(circle at 32% 28%,#fff8,' + warna + ' 45%,' + warna + ')">' +
+    esc((s.nama || "?").charAt(0).toUpperCase()) +
+    (s.badge ? '<span class="badge-angka">' + s.badge + "</span>" : "") + "</div>";
+}
+function renderSlot() {
+  var grid = $("grid-slot");
+  grid.className = "grid-slot" + (state.pengaturan.tampilan === "list" ? " list" : "");
+  var html = state.slots.map(function (s, i) {
+    return '<div class="kartu kartu-slot" style="animation-delay:' + (i * 70) + 'ms" data-slot="' + esc(s.id) + '">' +
+      avatarHTML(s) +
+      '<div class="nama-slot">' + esc(s.nama) + (s.peran ? '<span class="badge-peran">' + esc(s.peran) + "</span>" : "") + "</div>" +
+      '<div class="status-slot">' + statusSlotTeks(s) + "</div>" +
+      '<div class="aksi-slot"><button class="btn utama" data-aksi="buka">' + teks().bukaSlot + "</button>" +
+      '<button class="btn" data-aksi="brief">' + teks().kirimBrief + "</button></div>" +
+      '<div class="edit-reset"><button data-aksi="edit">Edit</button> • <button class="reset" data-aksi="reset">Reset</button></div>' +
+      "</div>";
+  }).join("");
+  html += '<div class="kartu kartu-slot" data-aksi="baru"><div class="avatar kosong">+</div>' +
+    '<div class="nama-slot">' + teks().slotBaru + '</div><div class="status-slot">Tambah akun Muse</div></div>';
+  grid.innerHTML = html;
+  grid.querySelectorAll("[data-slot]").forEach(function (kartu) {
+    kartu.addEventListener("click", function (e) {
+      var aksi = e.target.dataset ? e.target.dataset.aksi : "";
+      var s = slotById(kartu.dataset.slot); if (!s) return;
+      if (aksi === "buka") bukaSlot(s);
+      else if (aksi === "brief") { pindahTab("talk"); $("composer-target").value = s.nama; $("composer-teks").focus(); }
+      else if (aksi === "edit") dialogSlot(s);
+      else if (aksi === "reset") resetSlot(s);
+    });
+  });
+  var baru = grid.querySelector('[data-aksi="baru"]');
+  if (baru) baru.addEventListener("click", function () { dialogSlot(null); });
+  renderTargetComposer(); renderFilterAgent();
+}
+function bukaSlot(s) {
+  s.terakhir = Date.now(); s.badge = 0; simpanSemua(); renderSlot();
+  if (window.museGalaxy && window.museGalaxy.bukaSlot) {
+    window.museGalaxy.bukaSlot(s.id, s.nama);
+    toast("Slot " + s.nama + " dibuka di jendela terpisah (sesi terisolasi).");
+  } else {
+    window.open("https://muse.ai", "_blank", "noopener");
+    toast("muse.ai dibuka di tab baru. Di browser biasa sesi antar slot tidak terisolasi.");
+  }
+}
+function resetSlot(s) {
+  if (!confirm("Reset slot " + s.nama + "? Status masuk dan penanda lokal slot ini dibersihkan. Akun Muse-nya tidak terhapus.")) return;
+  s.statusMasuk = false; s.bekerja = false; s.badge = 0;
+  if (window.museGalaxy && window.museGalaxy.resetSlot) window.museGalaxy.resetSlot(s.id);
+  simpanSemua(); renderSemua(); toast("Slot " + s.nama + " direset.");
+}
+function dialogSlot(s) {
+  var baru = !s;
+  s = s || { id: uid(), nama: "", peran: "Anggota", email: "", statusMasuk: false, bekerja: false, badge: 0, terakhir: 0 };
+  bukaModal(
+    "<h3>" + (baru ? "Slot baru" : "Edit slot") + "</h3>" +
+    '<label>Nama slot<input id="f-nama" value="' + esc(s.nama) + '" placeholder="mis. Alpha"></label>' +
+    '<label>Peran<select id="f-peran">' +
+    ["Mastermind", "Manager", "Anggota"].map(function (p) {
+      return '<option' + (s.peran === p ? " selected" : "") + ">" + p + "</option>";
+    }).join("") + "</select></label>" +
+    '<label>Email akun (catatan saja)<input id="f-email" value="' + esc(s.email || "") + '" placeholder="nama@email.com"></label>' +
+    '<label><input type="checkbox" id="f-masuk"' + (s.statusMasuk ? " checked" : "") + ' style="width:auto"> Sudah masuk (penanda manual di web)</label>' +
+    '<div class="baris-tombol"><button class="btn utama" id="f-simpan">Simpan</button>' +
+    (baru ? "" : '<button class="btn bahaya" id="f-hapus">Hapus slot</button>') +
+    '<button class="btn" id="f-batal">Batal</button></div>'
+  );
+  $("f-batal").onclick = tutupModal;
+  $("f-simpan").onclick = function () {
+    var nama = $("f-nama").value.trim();
+    if (!nama) { toast("Nama slot wajib diisi."); return; }
+    s.nama = nama; s.peran = $("f-peran").value; s.email = $("f-email").value.trim();
+    s.statusMasuk = $("f-masuk").checked;
+    if (baru) state.slots.push(s);
+    simpanSemua(); tutupModal(); renderSemua(); toast("Slot " + nama + " tersimpan.");
+  };
+  var hapus = $("f-hapus");
+  if (hapus) hapus.onclick = function () {
+    if (!confirm("Hapus slot " + s.nama + " dari aplikasi ini?")) return;
+    state.slots = state.slots.filter(function (x) { return x.id !== s.id; });
+    simpanSemua(); tutupModal(); renderSemua();
+  };
+}
+
+/* ---------- Broadcast ---------- */
+function dialogBroadcast() {
+  if (!state.slots.length) { toast("Tambah slot dulu."); return; }
+  bukaModal("<h3>Broadcast ke semua slot</h3>" +
+    '<label>Pesan<textarea id="f-broadcast" rows="5" placeholder="Tulis brief untuk semua agent…"></textarea></label>' +
+    '<p class="redup">Pesan tercatat di Muse Talk, jadi quest tiap agent, dan disalin ke clipboard. ' +
+    (window.museGalaxy ? "Di aplikasi Windows pesan juga diisikan ke jendela slot yang terbuka." :
+      "Di browser biasa tempel manual di tab muse.ai tiap akun.") + "</p>" +
+    '<div class="baris-tombol"><button class="btn utama" id="f-kirim-broadcast">Kirim Broadcast</button>' +
+    '<button class="btn" id="f-batal">Batal</button></div>');
+  $("f-batal").onclick = tutupModal;
+  $("f-kirim-broadcast").onclick = function () {
+    var isi = $("f-broadcast").value.trim();
+    if (!isi) { toast("Pesan kosong."); return; }
+    tutupModal(); kirimKeRoom(isi, "Semua", true);
+  };
+}
+
+/* ---------- Quest ---------- */
+function buatQuest(slot, brief, pemberi) {
+  var q = { id: uid(), slotId: slot.id, judul: L.judulDariBrief(brief), deskripsi: brief,
+    pemberi: pemberi || state.pengaturan.namaSaya, prioritas: "Sedang", status: "Dikerjakan",
+    dibuat: Date.now(), diubah: Date.now() };
+  state.quests.unshift(q);
+  kirimPesanServer("Quest", "Mastermind", "brief", L.encodeQuest(q));
+  return q;
+}
+function sinkronQuest(q) {
+  q.diubah = Date.now();
+  kirimPesanServer("Quest", "Mastermind", "brief", L.encodeQuest(q));
+}
+function renderQuest() {
+  var hitung = { Antre: 0, Dikerjakan: 0, Review: 0, Selesai: 0 };
+  state.quests.forEach(function (q) { if (hitung[q.status] != null) hitung[q.status]++; });
+  $("ringkasan-quest").innerHTML = L.STATUS.map(function (s, i) {
+    return '<div class="kotak" style="animation-delay:' + (i * 70) + 'ms"><b>' + hitung[s] + "</b><span>" + s + "</span></div>";
+  }).join("");
+  var fa = $("filter-agent").value, fs = $("filter-status").value;
+  var daftar = state.quests.filter(function (q) {
+    return (!fa || q.slotId === fa) && (!fs || q.status === fs);
+  });
+  $("daftar-quest").innerHTML = daftar.length ? daftar.map(function (q, i) {
+    var s = slotById(q.slotId);
+    return '<div class="kartu kartu-quest" style="animation-delay:' + (i * 60) + 'ms" data-quest="' + esc(q.id) + '">' +
+      '<div class="atas"><b>⚔ ' + esc(q.judul) + '</b><span><span class="chip ' + esc(q.prioritas) + '">' + esc(q.prioritas) +
+      '</span> <span class="chip ' + esc(q.status) + '">' + esc(q.status) + "</span></span></div>" +
+      '<p class="redup">' + esc(L.potong(q.deskripsi, 240)) + "</p>" +
+      '<p class="redup">Agent: <b>' + esc(s ? s.nama : "(slot terhapus)") + "</b> • Pemberi: " + esc(q.pemberi) +
+      " • " + jam(q.dibuat) + " — ketuk untuk majukan status, ketuk lama/kanan untuk edit</p></div>";
+  }).join("") : '<div class="kartu"><p class="redup">Belum ada quest. Kirim brief dari Muse Talk atau Broadcast, quest-nya muncul di sini.</p></div>';
+  $("daftar-quest").querySelectorAll("[data-quest]").forEach(function (el) {
+    el.addEventListener("click", function () {
+      var q = state.quests.find(function (x) { return x.id === el.dataset.quest; });
+      if (!q) return;
+      q.status = L.statusBerikut(q.status); sinkronQuest(q); simpanSemua(); renderQuest(); dataOffice();
+      toast("Quest " + q.judul + " → " + q.status);
+    });
+    el.addEventListener("contextmenu", function (e) { e.preventDefault(); dialogQuest(el.dataset.quest); });
+  });
+}
+function renderFilterAgent() {
+  var sel = $("filter-agent"), nilai = sel.value;
+  sel.innerHTML = '<option value="">Semua agent</option>' + state.slots.map(function (s) {
+    return '<option value="' + esc(s.id) + '">' + esc(s.nama) + "</option>";
+  }).join("");
+  sel.value = nilai;
+}
+function dialogQuest(id) {
+  var q = id ? state.quests.find(function (x) { return x.id === id; }) : null;
+  var baru = !q;
+  if (!state.slots.length) { toast("Tambah slot dulu."); return; }
+  q = q || { id: uid(), slotId: state.slots[0].id, judul: "", deskripsi: "", pemberi: state.pengaturan.namaSaya,
+    prioritas: "Sedang", status: "Antre", dibuat: Date.now(), diubah: Date.now() };
+  bukaModal("<h3>" + (baru ? "Quest manual" : "Edit quest") + "</h3>" +
+    '<label>Agent<select id="f-q-agent">' + state.slots.map(function (s) {
+      return '<option value="' + esc(s.id) + '"' + (q.slotId === s.id ? " selected" : "") + ">" + esc(s.nama) + "</option>";
+    }).join("") + "</select></label>" +
+    '<label>Judul<input id="f-q-judul" value="' + esc(q.judul) + '"></label>' +
+    '<label>Deskripsi<textarea id="f-q-deskripsi" rows="4">' + esc(q.deskripsi) + "</textarea></label>" +
+    '<label>Prioritas<select id="f-q-prioritas">' + L.PRIORITAS.map(function (p) {
+      return '<option' + (q.prioritas === p ? " selected" : "") + ">" + p + "</option>";
+    }).join("") + "</select></label>" +
+    '<label>Status<select id="f-q-status">' + L.STATUS.map(function (s) {
+      return '<option' + (q.status === s ? " selected" : "") + ">" + s + "</option>";
+    }).join("") + "</select></label>" +
+    '<div class="baris-tombol"><button class="btn utama" id="f-q-simpan">Simpan</button>' +
+    (baru ? "" : '<button class="btn bahaya" id="f-q-hapus">Hapus</button>') +
+    '<button class="btn" id="f-batal">Batal</button></div>');
+  $("f-batal").onclick = tutupModal;
+  $("f-q-simpan").onclick = function () {
+    q.slotId = $("f-q-agent").value; q.judul = $("f-q-judul").value.trim() || "Quest";
+    q.deskripsi = $("f-q-deskripsi").value.trim(); q.prioritas = $("f-q-prioritas").value;
+    q.status = $("f-q-status").value;
+    if (baru) state.quests.unshift(q);
+    sinkronQuest(q); simpanSemua(); tutupModal(); renderQuest(); dataOffice();
+  };
+  var hapus = $("f-q-hapus");
+  if (hapus) hapus.onclick = function () {
+    state.quests = state.quests.filter(function (x) { return x.id !== q.id; });
+    simpanSemua(); tutupModal(); renderQuest(); dataOffice();
+    toast("Quest dihapus lokal (penghapusan tidak tersinkron).");
+  };
+}
+
+/* ---------- Muse Talk ---------- */
+function renderTargetComposer() {
+  var sel = $("composer-target"), nilai = sel.value;
+  sel.innerHTML = '<option value="Semua">Semua</option>' + state.slots.map(function (s) {
+    return '<option value="' + esc(s.nama) + '">' + esc(s.nama) + "</option>";
+  }).join("");
+  if (nilai) sel.value = nilai;
+  $("composer-teks").placeholder = "Tulis pesan sebagai " + state.pengaturan.namaSaya + "…";
+}
+function namaWarna(nama) { return WARNA[Math.abs(hash(nama)) % WARNA.length]; }
+function renderRoom() {
+  var peserta = state.slots.length + 1;
+  $("room-avatars").innerHTML = state.slots.slice(0, 5).map(function (s) { return avatarHTML(s, true); }).join("") +
+    '<div class="avatar" style="background:radial-gradient(circle at 32% 28%,#fff8,#7c3aed 50%,#4c1d95)">' +
+    esc(state.pengaturan.namaSaya.charAt(0).toUpperCase()) + "</div>";
+  $("room-jumlah").textContent = peserta;
+  var html = state.pesan.filter(function (m) { return !L.adalahQuest(m.text); }).map(function (m) {
+    var p = L.parsePesan(m.text);
+    if (p.lampiran) return gelembungLampiran(m, p);
+    var slot = p.slotId ? slotById(p.slotId) : null;
+    var nama = p.saya ? state.pengaturan.namaSaya : (slot ? slot.nama : (m.sender || "Peserta"));
+    var peran = slot ? slot.peran : (m.role || "");
+    var isi = esc(p.isi).replace(/@[\p{L}0-9_.\-]+/gu, function (x) {
+      return '<span class="mention">' + x + "</span>";
+    });
+    if (p.isi.indexOf(L.AWAL_POLLING) === 0) isi = renderPolling(p.isi);
+    return '<div class="baris-pesan' + (p.saya ? " saya" : "") + '">' +
+      (p.saya ? "" : '<div class="avatar" style="background:radial-gradient(circle at 32% 28%,#fff8,' +
+        (slot ? warnaSlot(slot) : namaWarna(nama)) + ' 50%,' + (slot ? warnaSlot(slot) : namaWarna(nama)) + ')">' +
+        esc(nama.charAt(0).toUpperCase()) + "</div>") +
+      '<div><div class="meta-pesan"><b style="color:' + (p.saya ? "#c4b5fd" : namaWarna(nama)) + '">' + esc(nama) + "</b>" +
+      (peran && !p.saya ? '<span class="badge-peran">' + esc(peran) + "</span>" : "") +
+      '<span class="jam">' + jam(m.createdAt) + (p.target ? " • ke " + esc(p.target) : "") + "</span></div>" +
+      '<div class="gelembung">' + isi + "</div></div></div>";
+  }).join("");
+  $("room-pesan").innerHTML = html || '<div class="kartu"><p class="redup">Room masih kosong. Kirim brief pertamamu ke Semua atau slot tertentu — brief itu otomatis jadi quest para agent.</p></div>';
+}
+function renderPolling(isi) {
+  var bagian = isi.slice(L.AWAL_POLLING.length).split("|");
+  var id = (bagian[0] || "").trim(), tanya = bagian[1] || "Polling", opsi = bagian.slice(2);
+  var suara = L.hitungSuara(state.pesan.map(function (m) { return m.text; }), id);
+  return "<b>📊 " + esc(tanya) + "</b><br>" + opsi.map(function (o) {
+    return esc(o) + " — " + (suara[o.trim()] || 0) + " suara " +
+      '<button class="btn" style="padding:4px 12px;font-size:12px" onclick="suaraPolling(\'' +
+      esc(id) + "','" + esc(o.trim()).replace(/'/g, "") + "')\">Pilih</button>";
+  }).join("<br>");
+}
+window.suaraPolling = function (id, opsi) {
+  var teksSuara = L.AWAL_SUARA + id + "|" + opsi;
+  state.pesan.push({ id: uid(), sender: state.pengaturan.namaSaya, role: "", kind: "pesan",
+    text: teksSuara, createdAt: Date.now() });
+  kirimPesanServer(state.pengaturan.namaSaya, "", "pesan", teksSuara);
+  simpanSemua(); renderRoom();
+};
+function gelembungLampiran(m, p) {
+  var lokal = state.lampiranLokal[m.id];
+  var isi = "📎 <b>" + esc(p.isi) + "</b>";
+  if (lokal) {
+    if (lokal.jenis.indexOf("image/") === 0) isi += '<img class="pratinjau" src="' + lokal.url + '" alt="">';
+    else if (lokal.jenis.indexOf("video/") === 0) isi += '<video controls src="' + lokal.url + '"></video>';
+    else if (lokal.jenis.indexOf("audio/") === 0) isi += '<br><audio controls src="' + lokal.url + '"></audio>';
+    isi += '<div class="status-lampiran">' + esc(lokal.nama) + " • " + Math.round(lokal.ukuran / 1024) +
+      " KB • tersimpan di perangkat ini, belum diteruskan ke slot/server</div>";
+  } else {
+    isi += '<div class="status-lampiran">Berkas hanya ada di perangkat pengirim.</div>';
+  }
+  return '<div class="baris-pesan saya"><div><div class="meta-pesan"><b style="color:#c4b5fd">' +
+    esc(state.pengaturan.namaSaya) + '</b><span class="jam">' + jam(m.createdAt) + '</span></div>' +
+    '<div class="gelembung">' + isi + "</div></div></div>";
+}
+function gulirRoom() {
+  var el = $("room-pesan"); el.scrollTop = el.scrollHeight;
+}
+function kirimKeRoom(isi, target, dariBroadcast) {
+  var pesan = { id: uid(), sender: state.pengaturan.namaSaya, role: "Mastermind", kind: "brief",
+    text: L.bungkusSaya(target === "Semua" ? "" : target, isi), createdAt: Date.now() };
+  state.pesan.push(pesan);
+  kirimPesanServer(pesan.sender, pesan.role, "brief", pesan.text);
+  var penerima = target === "Semua" ? state.slots :
+    state.slots.filter(function (s) { return s.nama === target; });
+  penerima.forEach(function (s) { buatQuest(s, isi, state.pengaturan.namaSaya); s.bekerja = true; });
+  if (navigator.clipboard) navigator.clipboard.writeText(isi).catch(function () {});
+  if (window.museGalaxy && window.museGalaxy.broadcast) {
+    window.museGalaxy.broadcast(isi, penerima.map(function (s) { return s.id; })).then(function (hasil) {
+      toast(hasil && hasil.terisi ? "Brief diisikan ke " + hasil.terisi + " jendela slot. Tekan kirim di slotnya." :
+        "Brief tercatat jadi quest. Buka slotnya lalu tempel brief (sudah disalin).");
+    });
+  } else {
+    toast("Brief tercatat jadi quest " + penerima.length + " agent dan disalin ke clipboard.");
+  }
+  simpanSemua(); renderSemua(); gulirRoom();
+}
+$("btn-kirim").addEventListener("click", function () {
+  var isi = $("composer-teks").value.trim();
+  if (!isi) return;
+  $("composer-teks").value = "";
+  kirimKeRoom(isi, $("composer-target").value, false);
+});
+$("composer-teks").addEventListener("keydown", function (e) {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("btn-kirim").click(); }
+});
+$("btn-talk-kembali").addEventListener("click", function () { pindahTab("akun"); });
+$("btn-talk-menu").addEventListener("click", function () {
+  var menu = $("room-menu");
+  menu.classList.toggle("tersembunyi");
+  menu.innerHTML =
+    '<button id="rm-sync">⟳ Muat pesan &amp; quest dari server</button>' +
+    '<button id="rm-polling">📊 Buat polling</button>' +
+    '<button id="rm-nama">✎ Ganti nama saya (' + esc(state.pengaturan.namaSaya) + ")</button>" +
+    '<button id="rm-bersih">🧹 Bersihkan tampilan room lokal</button>';
+  $("rm-sync").onclick = function () { menu.classList.add("tersembunyi"); muatDariServer(); };
+  $("rm-nama").onclick = function () {
+    var nama = prompt("Nama tampil kamu di room:", state.pengaturan.namaSaya);
+    if (nama && nama.trim()) {
+      state.pengaturan.namaSaya = nama.trim(); simpanSemua(); renderRoom(); renderTargetComposer();
+    }
+    menu.classList.add("tersembunyi");
+  };
+  $("rm-bersih").onclick = function () {
+    if (confirm("Bersihkan pesan room lokal? Pesan di server tidak terhapus.")) {
+      state.pesan = []; simpanSemua(); renderRoom();
+    }
+    menu.classList.add("tersembunyi");
+  };
+  $("rm-polling").onclick = function () {
+    menu.classList.add("tersembunyi");
+    bukaModal("<h3>Buat polling</h3>" +
+      '<label>Pertanyaan<input id="f-pol-tanya" placeholder="mis. Thumbnail mana yang dipakai?"></label>' +
+      '<label>Opsi (pisah koma)<input id="f-pol-opsi" placeholder="Opsi A, Opsi B, Opsi C"></label>' +
+      '<div class="baris-tombol"><button class="btn utama" id="f-pol-kirim">Kirim polling</button>' +
+      '<button class="btn" id="f-batal">Batal</button></div>');
+    $("f-batal").onclick = tutupModal;
+    $("f-pol-kirim").onclick = function () {
+      var tanya = $("f-pol-tanya").value.trim();
+      var opsi = $("f-pol-opsi").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+      if (!tanya || opsi.length < 2) { toast("Isi pertanyaan dan minimal 2 opsi."); return; }
+      var teksPol = L.AWAL_POLLING + uid() + "|" + tanya + "|" + opsi.join("|");
+      state.pesan.push({ id: uid(), sender: state.pengaturan.namaSaya, role: "", kind: "pesan",
+        text: teksPol, createdAt: Date.now() });
+      kirimPesanServer(state.pengaturan.namaSaya, "", "pesan", teksPol);
+      simpanSemua(); tutupModal(); renderRoom(); gulirRoom();
+    };
+  };
+});
+$("btn-lampiran").addEventListener("click", function () {
+  $("menu-lampiran").classList.toggle("tersembunyi");
+});
+document.querySelectorAll("#menu-lampiran button").forEach(function (b) {
+  b.addEventListener("click", function () {
+    var input = $("input-file");
+    input.accept = b.dataset.jenis;
+    $("menu-lampiran").classList.add("tersembunyi");
+    input.click();
+  });
+});
+$("input-file").addEventListener("change", function (e) {
+  var file = e.target.files[0]; if (!file) return;
+  var pesan = { id: uid(), sender: state.pengaturan.namaSaya, role: "", kind: "pesan",
+    text: L.bungkusLampiran(file.name, Math.round(file.size / 1024) + " KB"), createdAt: Date.now() };
+  state.lampiranLokal[pesan.id] = { nama: file.name, jenis: file.type || "application/octet-stream",
+    ukuran: file.size, url: URL.createObjectURL(file) };
+  state.pesan.push(pesan);
+  kirimPesanServer(pesan.sender, "", "pesan", pesan.text);
+  simpanSemua(); renderRoom(); gulirRoom();
+  toast("Lampiran tampil di room. Berkasnya hanya di perangkat ini.");
+  e.target.value = "";
+});
+
+/* ---------- Office ---------- */
+function dataOffice() {
+  var quest = {};
+  state.quests.forEach(function (q) {
+    if ((q.status === "Antre" || q.status === "Dikerjakan") && !quest[q.slotId]) quest[q.slotId] = q.judul;
+  });
+  window.MuseOffice.data(state.slots.map(function (s) {
+    return { id: s.id, nama: s.nama, peran: s.peran, warna: warnaSlot(s),
+      statusMasuk: !!s.statusMasuk, bekerja: !!s.bekerja };
+  }), quest);
+}
+function mulaiOffice() {
+  dataOffice();
+  window.MuseOffice.mulai($("office-canvas"), function (id) {
+    var s = slotById(id); if (!s) return;
+    var q = state.quests.find(function (x) {
+      return x.slotId === id && (x.status === "Antre" || x.status === "Dikerjakan");
+    });
+    bukaModal("<h3>" + esc(s.nama) + (s.peran ? '<span class="badge-peran">' + esc(s.peran) + "</span>" : "") + "</h3>" +
+      '<p class="redup">Status: ' + (s.bekerja ? "Bekerja…" : s.statusMasuk ? "Sudah masuk" : "Belum masuk") +
+      (q ? "<br>Quest aktif: ⚔ " + esc(q.judul) + " (" + esc(q.status) + ")" : "<br>Tidak ada quest aktif.") + "</p>" +
+      '<div class="baris-tombol"><button class="btn utama" id="o-buka">Buka Slot</button>' +
+      '<button class="btn" id="o-brief">Kirim Brief</button><button class="btn" id="f-batal">Tutup</button></div>');
+    $("f-batal").onclick = tutupModal;
+    $("o-buka").onclick = function () { tutupModal(); bukaSlot(s); };
+    $("o-brief").onclick = function () {
+      tutupModal(); pindahTab("talk"); $("composer-target").value = s.nama; $("composer-teks").focus();
+    };
+  });
+}
+$("btn-office-reset").addEventListener("click", function () { window.MuseOffice.resetKamera(); });
+
+/* ---------- Monitor ---------- */
+function renderMonitor() {
+  var masuk = state.slots.filter(function (s) { return s.statusMasuk; }).length;
+  var bekerja = state.slots.filter(function (s) { return s.bekerja; }).length;
+  var questAktif = state.quests.filter(function (q) { return q.status === "Antre" || q.status === "Dikerjakan"; }).length;
+  $("ringkasan-monitor").innerHTML = [
+    [state.slots.length + " Akun", "Profil slot"], [masuk + "/" + state.slots.length, "Sudah masuk"],
+    [bekerja, "Sedang bekerja"], [questAktif, "Quest aktif"], [state.quests.length, "Total quest"]
+  ].map(function (x, i) {
+    return '<div class="kotak" style="animation-delay:' + (i * 70) + 'ms"><b>' + x[0] + "</b><span>" + x[1] + "</span></div>";
+  }).join("");
+  var hari = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+  var hitung = [0, 0, 0, 0, 0, 0, 0], kini = new Date();
+  state.quests.forEach(function (q) {
+    var selisih = Math.floor((kini - new Date(q.dibuat)) / 86400000);
+    if (selisih >= 0 && selisih < 7) hitung[6 - selisih]++;
+  });
+  var maks = Math.max.apply(null, hitung.concat([1]));
+  $("grafik-aktivitas").innerHTML = hitung.map(function (v, i) {
+    var d = new Date(kini); d.setDate(kini.getDate() - (6 - i));
+    return '<div class="batang"><span>' + v + '</span><div class="isi" style="height:' +
+      Math.round(v / maks * 92) + 'px"></div><span>' + hari[d.getDay()] + "</span></div>";
+  }).join("");
+  $("daftar-monitor").innerHTML = state.slots.map(function (s, i) {
+    var q = state.quests.filter(function (x) { return x.slotId === s.id; });
+    var selesai = q.filter(function (x) { return x.status === "Selesai"; }).length;
+    return '<div class="kartu" style="animation-delay:' + (i * 60) + 'ms"><div class="atas" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px">' +
+      "<b>" + esc(s.nama) + (s.peran ? '<span class="badge-peran">' + esc(s.peran) + "</span>" : "") + "</b>" +
+      '<span class="status-slot">' + statusSlotTeks(s) + "</span></div>" +
+      '<p class="redup">Quest: ' + q.length + " • Selesai: " + selesai +
+      " • Pemakaian token dibaca di aplikasi Android dari halaman Usage slot; di web buka slotnya untuk melihat.</p>" +
+      '<div class="baris-tombol"><button class="btn" data-buka="' + esc(s.id) + '">Buka Slot</button></div></div>';
+  }).join("") || '<div class="kartu"><p class="redup">Belum ada slot.</p></div>';
+  $("daftar-monitor").querySelectorAll("[data-buka]").forEach(function (b) {
+    b.addEventListener("click", function () { var s = slotById(b.dataset.buka); if (s) bukaSlot(s); });
+  });
+}
+
+/* ---------- Pengaturan ---------- */
+function terapkanPengaturan() {
+  document.body.classList.toggle("tema-obsidian", state.pengaturan.tema === "obsidian");
+  document.documentElement.lang = state.pengaturan.bahasa;
+  var latar = $("latar"), wp = state.pengaturan.wallpaper;
+  if (wp && wp.indexOf("fantasi:") === 0) {
+    latar.style.backgroundImage = 'url("assets/wallpapers/wp-fantasi-' + wp.slice(8) + '.webp")';
+  } else if (wp && wp.indexOf("data:") === 0) {
+    latar.style.backgroundImage = 'url("' + wp + '")';
+  } else latar.style.backgroundImage = "";
+  [["seg-bahasa", state.pengaturan.bahasa], ["seg-tampilan", state.pengaturan.tampilan],
+   ["seg-tema", state.pengaturan.tema]].forEach(function (pasangan) {
+    $(pasangan[0]).querySelectorAll("button").forEach(function (b) {
+      b.classList.toggle("aktif", b.dataset.nilai === pasangan[1]);
+    });
+  });
+  renderWallpaper();
+}
+function renderWallpaper() {
+  $("grid-wallpaper").innerHTML = WALLPAPER.map(function (wp, i) {
+    var terpilih = state.pengaturan.wallpaper === "fantasi:" + wp[0];
+    return '<div class="wp-item' + (terpilih ? " terpilih" : "") + '" data-wp="' + wp[0] +
+      '" style="animation-delay:' + (i * 60) + 'ms"><img src="assets/wallpapers/wp-fantasi-' + wp[0] +
+      '.webp" alt="' + esc(wp[1]) + '" loading="lazy"><span>' + esc(wp[1]) + "</span></div>";
+  }).join("");
+  $("grid-wallpaper").querySelectorAll("[data-wp]").forEach(function (el) {
+    el.addEventListener("click", function () {
+      state.pengaturan.wallpaper = "fantasi:" + el.dataset.wp;
+      simpanSemua(); terapkanPengaturan(); toast("Wallpaper diganti.");
+    });
+  });
+}
+[["seg-bahasa", "bahasa"], ["seg-tampilan", "tampilan"], ["seg-tema", "tema"]].forEach(function (pasangan) {
+  $(pasangan[0]).querySelectorAll("button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      state.pengaturan[pasangan[1]] = b.dataset.nilai;
+      simpanSemua(); terapkanPengaturan(); renderSemua();
+    });
+  });
+});
+$("btn-wallpaper-gradien").addEventListener("click", function () {
+  state.pengaturan.wallpaper = "gradien"; simpanSemua(); terapkanPengaturan();
+});
+$("input-wallpaper").addEventListener("change", function (e) {
+  var file = e.target.files[0]; if (!file) return;
+  var pembaca = new FileReader();
+  pembaca.onload = function () {
+    state.pengaturan.wallpaper = pembaca.result;
+    try { simpanSemua(); } catch (err) { toast("Gambar terlalu besar untuk disimpan lokal."); }
+    terapkanPengaturan();
+  };
+  pembaca.readAsDataURL(file);
+});
+$("btn-server-simpan").addEventListener("click", function () {
+  state.server.url = $("input-url-server").value.trim().replace(/\/+$/, "");
+  state.server.token = $("input-token-server").value.trim();
+  simpanSemua();
+  if (!serverSiap()) { $("hasil-server").textContent = "Isi URL dan token dulu."; return; }
+  $("hasil-server").textContent = "Menghubungi server…";
+  api("GET", "/health").then(function () { return api("GET", "/api/accounts"); })
+    .then(function () {
+      $("hasil-server").textContent = "Terhubung ✓ token valid.";
+      statusServerUI(true, "Terhubung ✓ " + state.server.url.replace(/^https?:\/\//, ""));
+      muatDariServer();
+    }).catch(function (e) {
+      $("hasil-server").textContent = "Gagal: " + e.message + " (server hidup tapi token ditolak bila HTTP 401).";
+      statusServerUI(false, "Server gagal: " + e.message);
+    });
+});
+$("btn-server-putus").addEventListener("click", function () {
+  state.server = { url: "", token: "" };
+  $("input-url-server").value = ""; $("input-token-server").value = "";
+  simpanSemua(); statusServerUI(false, "Server belum diatur");
+  $("hasil-server").textContent = "Kembali ke mode lokal.";
+});
+
+/* ---------- Modal ---------- */
+function bukaModal(html) {
+  $("modal-isi").innerHTML = html;
+  $("modal").classList.remove("tersembunyi");
+}
+function tutupModal() { $("modal").classList.add("tersembunyi"); }
+$("modal").addEventListener("click", function (e) { if (e.target === $("modal")) tutupModal(); });
+
+/* ---------- Tombol utama + mulai ---------- */
+$("btn-slot-baru").addEventListener("click", function () { dialogSlot(null); });
+$("btn-broadcast").addEventListener("click", dialogBroadcast);
+$("btn-talk").addEventListener("click", function () { pindahTab("talk"); });
+$("btn-quest-baru").addEventListener("click", function () { dialogQuest(null); });
+$("btn-quest-sync").addEventListener("click", muatDariServer);
+$("btn-monitor-sync").addEventListener("click", muatDariServer);
+$("filter-agent").addEventListener("change", renderQuest);
+$("filter-status").addEventListener("change", renderQuest);
+
+function renderSemua() {
+  renderSlot(); renderQuest(); renderRoom(); renderMonitor(); dataOffice();
+}
+if (!state.slots.length) {
+  state.slots = [
+    { id: uid(), nama: "Mastermind", peran: "Mastermind", email: "", statusMasuk: false, bekerja: false, badge: 0, terakhir: 0 },
+    { id: uid(), nama: "Alpha", peran: "Anggota", email: "", statusMasuk: false, bekerja: false, badge: 0, terakhir: 0 },
+    { id: uid(), nama: "Beta", peran: "Anggota", email: "", statusMasuk: false, bekerja: false, badge: 0, terakhir: 0 }
+  ];
+  simpanSemua();
+}
+$("input-url-server").value = state.server.url || "";
+$("input-token-server").value = state.server.token || "";
+if (window.museGalaxy) {
+  $("catatan-slot").textContent = "Kamu memakai aplikasi Windows Muse Galaxy: tiap slot dibuka di jendela terpisah dengan partisi sesi sendiri, jadi login tiap akun terisolasi seperti di Android. Login tetap hanya olehmu di halaman resmi muse.ai.";
+}
+terapkanPengaturan();
+renderSemua();
+if (serverSiap()) {
+  statusServerUI(false, "Menghubungi server…");
+  muatDariServer();
+} else statusServerUI(false, "Server belum diatur — mode lokal");

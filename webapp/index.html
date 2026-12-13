@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Muse Galaxy</title>
+<meta name="description" content="Muse Galaxy — semua akun Muse dalam satu tempat. Versi web dan Windows.">
+<link rel="icon" href="assets/logo.webp">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="latar"></div>
+<div id="kerangka">
+  <aside id="sidebar">
+    <div class="brand">
+      <img src="assets/logo.webp" alt="Logo Muse Galaxy">
+      <div><h1>MUSE GALAXY</h1><p>SEMUA AKUNMU, SATU TEMPAT</p></div>
+    </div>
+    <nav id="nav">
+      <button data-tab="akun" class="aktif"><span class="ikon">◉</span>Akun</button>
+      <button data-tab="office"><span class="ikon">▦</span>Office</button>
+      <button data-tab="quest"><span class="ikon">⚔</span>Quest</button>
+      <button data-tab="talk"><span class="ikon">✉</span>Muse Talk</button>
+      <button data-tab="monitor"><span class="ikon">∿</span>Monitor</button>
+      <button data-tab="pengaturan"><span class="ikon">⚙</span>Pengaturan</button>
+    </nav>
+    <div class="sidebar-bawah">
+      <div id="status-server" class="status-server">Server belum diatur</div>
+      <p class="peringatan-kecil">Login hanya di halaman resmi muse.ai. Tanpa auto-approve, tanpa proxy/VPN penyamaran.</p>
+    </div>
+  </aside>
+
+  <main id="utama">
+    <!-- AKUN -->
+    <section id="tab-akun" class="tab aktif">
+      <header class="kepala">
+        <div><h2>AKUN</h2><p>SEMUA AKUN MUSE DI PERANGKAT INI</p></div>
+        <div class="kepala-aksi">
+          <button id="btn-slot-baru" class="btn utama">+ Slot baru</button>
+          <button id="btn-broadcast" class="btn">▶ Broadcast</button>
+          <button id="btn-talk" class="btn">Muse Talk</button>
+        </div>
+      </header>
+      <div id="grid-slot" class="grid-slot"></div>
+      <div class="kartu catatan">
+        <h3>Catatan jujur soal slot di web</h3>
+        <p id="catatan-slot">Di browser biasa, tombol Buka Slot membuka muse.ai di tab baru. Browser tidak bisa mengisolasi sesi login per slot seperti aplikasi Android — semua tab berbagi sesi yang sama. Untuk sesi terpisah per akun di Windows, pakai aplikasi desktop Muse Galaxy (Electron), yang memakai partisi terpisah per slot.</p>
+      </div>
+    </section>
+
+    <!-- OFFICE -->
+    <section id="tab-office" class="tab">
+      <header class="kepala">
+        <div><h2>OFFICE</h2><p>KANTOR GALAKSI PARA AGENT</p></div>
+        <div class="kepala-aksi">
+          <button id="btn-office-reset" class="btn">Reset kamera</button>
+        </div>
+      </header>
+      <div class="kartu office-bungkus">
+        <canvas id="office-canvas"></canvas>
+        <div id="office-detail" class="office-detail tersembunyi"></div>
+        <p class="petunjuk">Roda mouse / cubit untuk zoom, seret untuk geser, ketuk karakter untuk detail. Visualisasi ini cermin status slot, bukan bukti agent bekerja sendiri.</p>
+      </div>
+    </section>
+
+    <!-- QUEST -->
+    <section id="tab-quest" class="tab">
+      <header class="kepala">
+        <div><h2>QUEST</h2><p>TUGAS PARA AGENT DARI BRIEF MASTERMIND</p></div>
+        <div class="kepala-aksi">
+          <button id="btn-quest-baru" class="btn utama">+ Quest manual</button>
+          <button id="btn-quest-sync" class="btn">⟳ Sinkron</button>
+        </div>
+      </header>
+      <div id="ringkasan-quest" class="ringkasan"></div>
+      <div class="filter-baris">
+        <label>Agent <select id="filter-agent"></select></label>
+        <label>Status <select id="filter-status">
+          <option value="">Semua status</option><option>Antre</option><option>Dikerjakan</option><option>Review</option><option>Selesai</option>
+        </select></label>
+      </div>
+      <div id="daftar-quest"></div>
+    </section>
+
+    <!-- MUSE TALK -->
+    <section id="tab-talk" class="tab">
+      <div class="room">
+        <div class="room-kepala kartu">
+          <button id="btn-talk-kembali" class="btn ikon-btn" title="Kembali">‹</button>
+          <div id="room-avatars" class="room-avatars"></div>
+          <div id="room-jumlah" class="room-jumlah"></div>
+          <button id="btn-talk-menu" class="btn ikon-btn" title="Menu">⋮</button>
+        </div>
+        <div id="room-menu" class="room-menu kartu tersembunyi"></div>
+        <div id="room-pesan" class="room-pesan"></div>
+        <div class="composer kartu">
+          <button id="btn-lampiran" class="btn ikon-btn" title="Lampiran">📎</button>
+          <textarea id="composer-teks" rows="1" placeholder="Tulis pesan sebagai Joe…"></textarea>
+          <select id="composer-target" title="Target"></select>
+          <button id="btn-kirim" class="btn kirim" title="Kirim">➤</button>
+        </div>
+        <div id="menu-lampiran" class="menu-lampiran kartu tersembunyi">
+          <button data-jenis="image/*">🖼 Foto</button>
+          <button data-jenis="audio/*">🎵 Musik</button>
+          <button data-jenis="video/*">🎬 Video</button>
+          <button data-jenis=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md">📄 Dokumen</button>
+          <button data-jenis="*/*">🗂 File lainnya</button>
+        </div>
+        <input type="file" id="input-file" class="tersembunyi">
+      </div>
+    </section>
+
+    <!-- MONITOR -->
+    <section id="tab-monitor" class="tab">
+      <header class="kepala">
+        <div><h2>MONITOR</h2><p>RINGKASAN AKUN DAN AKTIVITAS</p></div>
+        <div class="kepala-aksi"><button id="btn-monitor-sync" class="btn">⟳ Muat dari server</button></div>
+      </header>
+      <div id="ringkasan-monitor" class="ringkasan"></div>
+      <div class="kartu"><h3>Aktivitas Quest 7 Hari</h3><div id="grafik-aktivitas" class="grafik"></div></div>
+      <div id="daftar-monitor"></div>
+    </section>
+
+    <!-- PENGATURAN -->
+    <section id="tab-pengaturan" class="tab">
+      <header class="kepala"><div><h2>PENGATURAN</h2><p>TAMPILAN, WALLPAPER, TEMA, DAN SERVER</p></div></header>
+      <div class="kartu">
+        <h3>BAHASA</h3>
+        <div class="segment" id="seg-bahasa">
+          <button data-nilai="id">Bahasa Indonesia</button><button data-nilai="en">English</button>
+        </div>
+        <h3>Tampilan Daftar Akun</h3>
+        <div class="segment" id="seg-tampilan">
+          <button data-nilai="grid">Grid</button><button data-nilai="list">List</button>
+        </div>
+        <h3>Tema</h3>
+        <div class="segment" id="seg-tema">
+          <button data-nilai="aurora">Aurora</button><button data-nilai="obsidian">Obsidian Lime</button>
+        </div>
+      </div>
+      <div class="kartu">
+        <h3>Wallpaper Fantasi</h3>
+        <div id="grid-wallpaper" class="grid-wallpaper"></div>
+        <div class="baris-tombol">
+          <button id="btn-wallpaper-gradien" class="btn">Wallpaper gradien bawaan</button>
+          <label class="btn file-label">Custom Wallpaper dari Galeri
+            <input type="file" id="input-wallpaper" accept="image/*" class="tersembunyi">
+          </label>
+        </div>
+      </div>
+      <div class="kartu">
+        <h3>Server Sinkronisasi Milikmu</h3>
+        <p class="redup">Server yang sama dengan aplikasi Android (mis. PythonAnywhere). Token hanya token server sinkronisasimu — jangan pernah memasukkan kata sandi/token Muse.</p>
+        <label class="kolom">URL server<input id="input-url-server" placeholder="https://satankun.pythonanywhere.com"></label>
+        <label class="kolom">Token akses server<input id="input-token-server" type="password" placeholder="Token buatanmu"></label>
+        <div class="baris-tombol">
+          <button id="btn-server-simpan" class="btn utama">Simpan &amp; tes koneksi</button>
+          <button id="btn-server-putus" class="btn">Putuskan</button>
+        </div>
+        <p id="hasil-server" class="redup"></p>
+      </div>
+      <div class="kartu">
+        <h3>Tentang</h3>
+        <p class="redup">Muse Galaxy versi web 1.0 — cermin aplikasi Android v4.5 untuk browser dan Windows. Login hanya olehmu di halaman resmi muse.ai; aplikasi ini tidak menyimpan kata sandi/token/kode verifikasi Muse. Akun Muse bersifat personal, memakai banyak akun adalah tanggung jawabmu. Tanpa auto-approve, tanpa proxy/VPN penyamaran, tanpa pembuatan akun otomatis, tanpa bypass wilayah.</p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="modal" class="modal tersembunyi"><div class="modal-isi kartu" id="modal-isi"></div></div>
+<div id="toast" class="toast tersembunyi"></div>
+
+<script src="logic.js"></script>
+<script src="office.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

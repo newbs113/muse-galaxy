@@ -1,2 +1,32 @@
-# muse-galaxy
-Muse Galaxy — aplikasi desktop Windows untuk mengelola slot akun Muse dalam satu tempat, dengan sesi login terisolasi per slot, Office, Quest, Muse Talk, dan Monitor.
+# Muse Galaxy
+
+Muse Galaxy adalah aplikasi desktop Windows berbasis Electron yang
+membungkus webapp Muse Galaxy. Tiap slot akun dibuka di jendela terpisah
+dengan partisi sesi sendiri, sehingga sesi login tiap akun terisolasi.
+
+## Build Windows dengan GitHub Actions
+
+Workflow **Build Muse Galaxy Windows** berjalan otomatis pada push ke
+branch `main` yang mengubah `webapp/`, `windows/`, atau workflow itu
+sendiri. Workflow juga dapat dijalankan manual dari tab **Actions**.
+
+Hasilnya berupa artifact berisi:
+
+- installer NSIS `Muse Galaxy Setup <versi>.exe`
+- versi portable `Muse-Galaxy-Portable-<versi>.exe`
+
+Artifact tersimpan selama 30 hari.
+
+## Struktur
+
+- `webapp/` — antarmuka dan logika aplikasi
+- `windows/` — pembungkus Electron dan konfigurasi electron-builder
+- `.github/workflows/build-windows.yml` — workflow build Windows
+
+Aset biner seperti ikon, logo, dan wallpaper disimpan sebagai file
+`.b64` di repo ini dan dipulihkan otomatis oleh workflow sebelum build.
+
+Panduan lengkap ada di `windows/PANDUAN-WINDOWS.md`.
+
+Login hanya dilakukan pengguna di halaman resmi muse.ai. Aplikasi ini
+tidak menyimpan kata sandi, token, atau kode verifikasi Muse.

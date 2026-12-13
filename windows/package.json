@@ -1,0 +1,53 @@
+{
+  "author": "Joe",
+  "build": {
+    "appId": "id.musegalaxy.app",
+    "files": [
+      "main.js",
+      "preload.js",
+      "build/icon.ico",
+      "package.json",
+      {
+        "filter": [
+          "**/*"
+        ],
+        "from": "../webapp",
+        "to": "webapp"
+      }
+    ],
+    "nsis": {
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "oneClick": false,
+      "shortcutName": "Muse Galaxy"
+    },
+    "portable": {
+      "artifactName": "Muse-Galaxy-Portable-${version}.exe"
+    },
+    "productName": "Muse Galaxy",
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    }
+  },
+  "description": "Muse Galaxy untuk Windows — semua akun Muse dalam satu tempat, sesi login terisolasi per slot.",
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "license": "UNLICENSED",
+  "main": "main.js",
+  "name": "muse-galaxy",
+  "private": true,
+  "scripts": {
+    "build": "electron-builder --win nsis portable",
+    "build:installer": "electron-builder --win nsis",
+    "build:portable": "electron-builder --win portable",
+    "start": "electron ."
+  },
+  "version": "1.0.0"
+}

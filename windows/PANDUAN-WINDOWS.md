@@ -1,0 +1,101 @@
+# Panduan Muse Galaxy untuk Windows
+
+Muse Galaxy Windows adalah aplikasi desktop Electron yang membungkus webapp
+yang sama dengan versi browser (`../webapp/`). Keunggulannya dibanding
+browser biasa: **tiap slot akun dibuka di jendela terpisah dengan partisi
+sesi sendiri** (`persist:slot-<id>`), jadi login tiap akun Muse terisolasi
+seperti di aplikasi Android. Login tetap hanya olehmu di halaman resmi
+muse.ai; aplikasi tidak menyimpan kata sandi/token/kode verifikasi Muse.
+
+> Status: proyek ini **siap build**. File `.exe` dapat dibuat otomatis
+> dengan GitHub Actions, atau manual di Windows mengikuti langkah di bawah.
+
+## Build otomatis dengan GitHub Actions
+
+Workflow `.github/workflows/build-windows.yml` berjalan di runner
+`windows-latest` setiap kali ada push ke branch `main` yang mengubah
+`webapp/`, `windows/`, atau workflow itu sendiri. Workflow juga dapat
+dijalankan manual dari tab **Actions** di GitHub:
+**Build Muse Galaxy Windows → Run workflow**.
+
+Hasil build berupa artifact bernama `Muse-Galaxy-Windows-<nomor-run>`
+yang berisi installer NSIS dan versi portable `.exe`. Artifact tersimpan
+selama 30 hari. Struktur repo harus mempertahankan folder `webapp/` dan
+`windows/` berdampingan di root repo.
+
+## Cara tercepat: jalankan tanpa build
+
+1. Install Node.js LTS dari https://nodejs.org (pilih versi LTS, install
+   seperti biasa).
+2. Salin folder proyek ini ke Windows (minimal folder `windows/` dan
+   `webapp/` berdampingan, persis seperti struktur repo).
+3. Buka folder `windows/`, klik kanan → **Open in Terminal** (atau buka
+   PowerShell lalu `cd` ke folder itu).
+4. Jalankan:
+
+   ```powershell
+   npm install
+   npm start
+   ```
+
+   Jendela Muse Galaxy langsung terbuka. Ini cara memakai aplikasinya
+   tanpa membuat `.exe`.
+
+## Membuat installer + portable .exe
+
+Di terminal yang sama (folder `windows/`):
+
+```powershell
+npm install
+npm run build
+```
+
+Hasilnya ada di folder `windows/dist/`:
+
+- `Muse Galaxy Setup 1.0.0.exe` — installer NSIS (bisa pilih folder
+  install, membuat shortcut Desktop dan Start Menu).
+- `Muse-Galaxy-Portable-1.0.0.exe` — versi portable, langsung jalan
+  tanpa install.
+
+Pilihan lain:
+
+```powershell
+npm run build:installer   # hanya installer
+npm run build:portable    # hanya portable
+```
+
+Catatan:
+
+- Build pertama mengunduh Electron dan alat electron-builder, butuh
+  internet dan beberapa menit.
+- Windows SmartScreen mungkin memperingatkan aplikasi belum ditandatangani
+  (unsigned). Itu normal untuk build sendiri: klik **More info → Run
+  anyway** hanya untuk file hasil build-mu sendiri.
+- Ikon aplikasi memakai `build/icon.ico` (logo Muse galactic). Ganti file
+  itu bila ingin ikon lain, ukuran minimal 256×256.
+- Data aplikasi (slot, quest, room, pengaturan, sesi login tiap slot)
+  tersimpan di profil pengguna Windows
+  (`%APPDATA%\Muse Galaxy`), bukan di folder program.
+
+## Memakai aplikasinya
+
+1. Menu **Akun** → **+ Slot baru**, beri nama dan peran tiap akun.
+2. **Buka Slot** membuka jendela muse.ai khusus slot itu. Login sendiri
+   di halaman resmi; sesi tiap slot terpisah, jadi akun lain tidak
+   tertukar.
+3. **Broadcast** / kirim brief dari **Muse Talk**: brief tercatat jadi
+   quest tiap agent dan diisikan ke kolom chat jendela slot yang sedang
+   terbuka — kamu yang menekan kirim di slotnya.
+4. **Office** memvisualisasikan para agent, **Quest** daftar tugasnya,
+   **Monitor** ringkasannya.
+5. **Pengaturan** → isi URL + token server sinkronisasi PythonAnywhere-mu
+   agar room dan quest tersinkron dengan aplikasi Android.
+
+## Batas yang jujur
+
+- Tanpa auto-approve izin, tanpa proxy/VPN penyamaran, tanpa pembuatan
+  akun otomatis, tanpa bypass wilayah.
+- Akun Muse bersifat personal; memakai banyak akun adalah tanggung
+  jawabmu.
+- Office adalah visualisasi cermin status slot, bukan bukti agent bekerja
+  sendiri.
