@@ -4,6 +4,12 @@
   "use strict";
   var AWAL_SAYA = "[SAYA] ", AWAL_LAMPIRAN = "[LAMPIRAN] ";
   var AWAL_POLLING = "[POLLING] ", AWAL_SUARA = "[SUARA] ", AWAL_QUEST = "[QUEST] ";
+  /* Penanda bersih history Muse Talk (revisi 5): pesan yang teksnya
+     diawali penanda ini menjadi epoch room. Semua pesan/brief/quest
+     dari sebelum atau tepat pada waktu penanda terakhir dianggap
+     history lama dan disembunyikan di semua perangkat yang sinkron,
+     walau server belum bisa menghapusnya secara fisik. */
+  var AWAL_BERSIH = "[[MG-BERSIH]]";
   var STATUS = ["Antre", "Dikerjakan", "Review", "Selesai"];
   var PRIORITAS = ["Rendah", "Sedang", "Tinggi"];
 
@@ -83,6 +89,49 @@
     return hasil;
   }
 
+  function adalahPenandaBersih(teks) {
+    return !!teks && String(teks).replace(/^\s+/, "").indexOf(AWAL_BERSIH) === 0;
+  }
+  /* Epoch bersih terakhir: waktu penanda [[MG-BERSIH]] paling baru di
+     daftar pesan, tidak pernah mundur dari epoch yang sudah tersimpan
+     lokal (agar room tetap bersih walau penandanya tidak lagi ikut
+     terkirim server, mis. setelah penghapusan fisik). */
+  function epochBersih(daftarPesan, epochTersimpan) {
+    var epoch = epochTersimpan || 0;
+    (daftarPesan || []).forEach(function (m) {
+      if (m && adalahPenandaBersih(m.text) && (m.createdAt || 0) > epoch) epoch = m.createdAt;
+    });
+    return epoch;
+  }
+  /* Saring pesan room terhadap epoch: penanda itu sendiri tidak pernah
+     ditampilkan sebagai bubble, pesan dengan createdAt <= epoch
+     dibuang, pesan sesudah epoch dipertahankan. Pesan tanpa createdAt
+     (lokal belum terkonfirmasi) dipertahankan karena waktunya tidak
+     diketahui; pesan lokal yang waktunya sebelum epoch ikut terbuang. */
+  function saringEpochBersih(daftarPesan, epoch) {
+    return (daftarPesan || []).filter(function (m) {
+      if (!m || adalahPenandaBersih(m.text)) return false;
+      if (!epoch || !m.createdAt) return true;
+      return m.createdAt > epoch;
+    });
+  }
+  /* Quest yang berasal dari brief sebelum/saat epoch ikut dibuang agar
+     brief lama tidak menghidupkannya lagi saat sinkron; id-nya
+     dikembalikan untuk ditombstone seperti hapus quest. Quest yang
+     dibuat sesudah epoch (termasuk quest lokal baru) dipertahankan,
+     begitu juga quest tanpa waktu dibuat yang jelas. Waktu cadangan
+     (mis. createdAt pesan [QUEST] di server) dipakai bila dibuat=0. */
+  function saringQuestEpoch(daftarQuest, epoch, waktuCadangan) {
+    var dipertahankan = [], idTerbuang = [];
+    (daftarQuest || []).forEach(function (q) {
+      var dibuat = q && q.dibuat ? q.dibuat :
+        (waktuCadangan && q ? waktuCadangan[q.id] || 0 : 0);
+      if (epoch && dibuat && dibuat <= epoch) { if (q.id) idTerbuang.push(q.id); }
+      else if (q) dipertahankan.push(q);
+    });
+    return { dipertahankan: dipertahankan, idTerbuang: idTerbuang };
+  }
+
   /* Gabungkan pesan room dari server dengan pesan lokal yang belum
      terkonfirmasi server (baru dikirim, POST-nya mungkin belum sampai).
      Salinan server dari pesan lokal dikenali dari pengirim + isi yang sama
@@ -138,10 +187,13 @@
     return Math.min(60, Math.max(intervalDetik || 10, dasar));
   }
 
-  var api = { AWAL_POLLING: AWAL_POLLING, AWAL_SUARA: AWAL_SUARA, STATUS: STATUS, PRIORITAS: PRIORITAS,
+  var api = { AWAL_POLLING: AWAL_POLLING, AWAL_SUARA: AWAL_SUARA, AWAL_BERSIH: AWAL_BERSIH,
+    STATUS: STATUS, PRIORITAS: PRIORITAS,
     parsePesan: parsePesan, bungkusSaya: bungkusSaya, bungkusLampiran: bungkusLampiran,
     judulDariBrief: judulDariBrief, statusBerikut: statusBerikut, encodeQuest: encodeQuest,
     adalahQuest: adalahQuest, decodeQuest: decodeQuest, hitungSuara: hitungSuara, potong: potong,
+    adalahPenandaBersih: adalahPenandaBersih, epochBersih: epochBersih,
+    saringEpochBersih: saringEpochBersih, saringQuestEpoch: saringQuestEpoch,
     gabungPesan: gabungPesan, tandaSinkron: tandaSinkron, jedaGagal: jedaGagal };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.MuseLogic = api;

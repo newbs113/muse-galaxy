@@ -43,6 +43,10 @@ var state = {
   // pesan server, jadi daftar ini yang mencegahnya hidup lagi saat Sinkron.
   questTerhapus: muat("questTerhapus", []),
   pesan: muat("pesan", []),
+  // Epoch penanda bersih [[MG-BERSIH]] terakhir (revisi 5). Disimpan
+  // persisten agar history lama tetap tersembunyi walau server masih
+  // mengembalikan pesan sebelum penanda.
+  epochBersih: muat("epochBersih", 0),
   pengaturan: muat("pengaturan", { bahasa: "id", tampilan: "grid", tema: "aurora", wallpaper: "gradien", namaSaya: "Joe" }),
   server: muat("server", { url: "", token: "" }),
   lampiranLokal: {}
@@ -58,7 +62,8 @@ function hash(s) { var h = 0; for (var i = 0; i < String(s).length; i++) h = (h 
 function simpanSemua() {
   simpan("slots", state.slots); simpan("quests", state.quests);
   simpan("questTerhapus", state.questTerhapus.slice(-2000));
-  simpan("pesan", state.pesan.slice(-300)); simpan("pengaturan", state.pengaturan); simpan("server", state.server);
+  simpan("pesan", state.pesan.slice(-300)); simpan("epochBersih", state.epochBersih || 0);
+  simpan("pengaturan", state.pengaturan); simpan("server", state.server);
 }
 function tandaiQuestTerhapus(ids) {
   var ada = {};
@@ -68,6 +73,38 @@ function tandaiQuestTerhapus(ids) {
   });
   state.questTerhapus = state.questTerhapus.slice(-2000);
 }
+/* Terapkan epoch bersih ke data lokal: buang pesan/brief sebelum epoch
+   dan quest yang berasal dari brief sebelum epoch (id-nya ditombstone
+   agar tidak hidup lagi saat sinkron). Quest/pesan sesudah epoch tetap.
+   Mengembalikan true bila ada yang berubah. */
+function terapkanEpochBersih(epoch) {
+  if (!epoch) return false;
+  var berubah = epoch > (state.epochBersih || 0);
+  if (berubah) state.epochBersih = epoch;
+  var pesanBaru = L.saringEpochBersih(state.pesan, state.epochBersih);
+  if (pesanBaru.length !== state.pesan.length) berubah = true;
+  state.pesan = pesanBaru;
+  var hasil = L.saringQuestEpoch(state.quests, state.epochBersih);
+  if (hasil.idTerbuang.length) {
+    tandaiQuestTerhapus(hasil.idTerbuang);
+    var slotAktifTerbuang = {};
+    state.quests.forEach(function (q) {
+      if (hasil.idTerbuang.indexOf(q.id) >= 0 &&
+          (q.status === "Antre" || q.status === "Dikerjakan")) slotAktifTerbuang[q.slotId] = true;
+    });
+    state.quests = hasil.dipertahankan;
+    state.slots.forEach(function (s) {
+      if (slotAktifTerbuang[s.id] && !state.quests.some(function (q) {
+        return q.slotId === s.id && (q.status === "Antre" || q.status === "Dikerjakan");
+      })) s.bekerja = false;
+    });
+    berubah = true;
+  }
+  return berubah;
+}
+/* Saat aplikasi dibuka, hormati penanda bersih yang mungkin sudah ada
+   di pesan lokal tersimpan sebelum render pertama. */
+if (terapkanEpochBersih(L.epochBersih(state.pesan, state.epochBersih))) simpanSemua();
 
 /* ---------- Server sinkronisasi ---------- */
 function serverSiap() { return /^https?:\/\//.test(state.server.url) && !!state.server.token; }
@@ -78,7 +115,11 @@ function api(metode, path, body) {
     body: body ? JSON.stringify(body) : undefined
   }).then(function (r) {
     return r.json().catch(function () { return {}; }).then(function (j) {
-      if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+      if (!r.ok) {
+        var err = new Error(j.error || ("HTTP " + r.status));
+        err.status = r.status;
+        throw err;
+      }
       return j;
     });
   });
@@ -143,29 +184,52 @@ function muatDariServer(opsi) {
   clearTimeout(sinkron.timer); sinkron.timer = null;
   return api("GET", "/api/messages").then(function (j) {
     var dariServer = j.messages || [];
+    /* Epoch bersih: penanda [[MG-BERSIH]] terakhir di server/lokal.
+       Semua pesan, brief, dan quest dari sebelum epoch disembunyikan,
+       jadi history lama tidak hidup lagi walau masih ada di server. */
+    var epochSebelum = state.epochBersih || 0;
+    var epoch = L.epochBersih(dariServer.concat(state.pesan), epochSebelum);
     var terhapus = {};
     state.questTerhapus.forEach(function (id) { terhapus[id] = true; });
     var questLama = {};
     state.quests.forEach(function (q) { questLama[q.id] = q; });
+    /* Quest lokal dari brief sebelum epoch dibuang + ditombstone. */
+    var hasilLokal = L.saringQuestEpoch(state.quests, epoch);
+    var idTerbuangEpoch = hasilLokal.idTerbuang.slice();
     var questMap = {};
-    state.quests.forEach(function (q) { if (!terhapus[q.id]) questMap[q.id] = q; });
+    hasilLokal.dipertahankan.forEach(function (q) { if (!terhapus[q.id]) questMap[q.id] = q; });
     var pesanRoom = [];
     dariServer.forEach(function (m) {
+      if (L.adalahPenandaBersih(m.text)) return;
       if (L.adalahQuest(m.text)) {
         var q = L.decodeQuest(m.text);
-        if (q && !terhapus[q.id] && (!questMap[q.id] || q.diubah > questMap[q.id].diubah)) questMap[q.id] = q;
-      } else pesanRoom.push(m);
+        if (!q) return;
+        var dibuat = q.dibuat || m.createdAt || 0;
+        if (epoch && dibuat && dibuat <= epoch) {
+          if (idTerbuangEpoch.indexOf(q.id) < 0) idTerbuangEpoch.push(q.id);
+          return;
+        }
+        if (!terhapus[q.id] && (!questMap[q.id] || q.diubah > questMap[q.id].diubah)) questMap[q.id] = q;
+      } else if (!epoch || !m.createdAt || m.createdAt > epoch) pesanRoom.push(m);
     });
+    if (idTerbuangEpoch.length) {
+      tandaiQuestTerhapus(idTerbuangEpoch);
+      idTerbuangEpoch.forEach(function (id) { delete questMap[id]; });
+    }
+    var epochBerubah = epoch > epochSebelum || idTerbuangEpoch.length > 0;
+    if (epoch > epochSebelum) state.epochBersih = epoch;
     var questsBaru = Object.values(questMap).sort(function (a, b) { return b.dibuat - a.dibuat; });
-    /* Pesan lokal yang belum terkonfirmasi server jangan hilang tertimpa. */
-    var pesanBaru = L.gabungPesan(state.pesan, pesanRoom, state.lampiranLokal, Date.now());
+    /* Pesan lokal yang belum terkonfirmasi server jangan hilang tertimpa,
+       kecuali yang waktunya sebelum epoch bersih. */
+    var pesanBaru = L.saringEpochBersih(
+      L.gabungPesan(state.pesan, pesanRoom, state.lampiranLokal, Date.now()), epoch);
     var tanda = L.tandaSinkron(questsBaru, pesanBaru);
     var berubah = tanda !== sinkron.tandaTerakhir &&
       tanda !== L.tandaSinkron(state.quests, state.pesan);
     sinkron.tandaTerakhir = tanda;
     sinkron.gagalBerturut = 0;
     sinkron.terakhirBerhasil = Date.now();
-    if (berubah) {
+    if (berubah || epochBerubah) {
       var idPesanLama = {};
       state.pesan.forEach(function (m) { idPesanLama[m.id] = true; });
       /* Gema pesan sendiri dari server tidak dihitung pesan baru. */
@@ -186,6 +250,18 @@ function muatDariServer(opsi) {
           return x.slotId === s.id && (x.status === "Antre" || x.status === "Dikerjakan");
         })) { s.bekerja = false; slotBerubah = true; }
       });
+      /* Slot yang quest aktifnya terbuang epoch berhenti "bekerja"
+         bila tidak ada quest aktif sesudah epoch untuk slot itu. */
+      if (idTerbuangEpoch.length) {
+        state.quests.forEach(function (q) {
+          if (idTerbuangEpoch.indexOf(q.id) < 0) return;
+          if (q.status !== "Antre" && q.status !== "Dikerjakan") return;
+          var s = slotById(q.slotId);
+          if (s && s.bekerja && !questsBaru.some(function (x) {
+            return x.slotId === s.id && (x.status === "Antre" || x.status === "Dikerjakan");
+          })) { s.bekerja = false; slotBerubah = true; }
+        });
+      }
       var room = $("room-pesan");
       var dekatBawah = room.scrollHeight - room.scrollTop - room.clientHeight < 120;
       state.quests = questsBaru;
@@ -603,7 +679,9 @@ function renderRoom() {
     '<div class="avatar" style="background:radial-gradient(circle at 32% 28%,#fff8,#7c3aed 50%,#4c1d95)">' +
     esc(state.pengaturan.namaSaya.charAt(0).toUpperCase()) + "</div>";
   $("room-jumlah").textContent = peserta;
-  var html = state.pesan.filter(function (m) { return !L.adalahQuest(m.text); }).map(function (m) {
+  var html = state.pesan.filter(function (m) {
+    return !L.adalahQuest(m.text) && !L.adalahPenandaBersih(m.text);
+  }).map(function (m) {
     var p = L.parsePesan(m.text);
     if (p.lampiran) return gelembungLampiran(m, p);
     var slot = p.slotId ? slotById(p.slotId) : null;
@@ -709,6 +787,54 @@ $("room-pesan").addEventListener("scroll", function () {
     sinkron.pesanBaru = 0; perbaruiIndikatorPesanBaru();
   }
 });
+/* Hapus semua history chat Muse Talk (revisi 5). Penghapusan fisik di
+   server dicoba dulu lewat DELETE /api/messages. Bila server belum
+   mendukungnya (mis. 404), penanda [[MG-BERSIH]] diposting sebagai
+   epoch room: semua perangkat Muse Galaxy yang sinkron menyembunyikan
+   pesan/brief/quest sebelum penanda itu. */
+function selesaikanHapusHistory(epoch, pesanToast) {
+  terapkanEpochBersih(epoch);
+  sinkron.pesanBaru = 0; perbaruiIndikatorPesanBaru();
+  sinkron.tandaTerakhir = L.tandaSinkron(state.quests, state.pesan);
+  simpanSemua(); renderSemua(); gulirRoom();
+  toast(pesanToast);
+}
+function hapusSemuaHistoryChat() {
+  if (!serverSiap()) {
+    selesaikanHapusHistory(Date.now(),
+      "History chat dibersihkan di perangkat ini. Atur server dulu agar berlaku di semua perangkat.");
+    return;
+  }
+  toast("Menghapus history chat…");
+  api("DELETE", "/api/messages").then(function () {
+    selesaikanHapusHistory(Date.now(), "History chat terhapus dari server.");
+  }).catch(function () {
+    /* Server belum mendukung hapus fisik: kirim penanda bersih. */
+    var teksPenanda = L.AWAL_BERSIH + " History chat Muse Talk dibersihkan atas perintah " +
+      state.pengaturan.namaSaya + ".";
+    return api("POST", "/api/messages", { sender: state.pengaturan.namaSaya,
+      role: "Mastermind", kind: "sistem", text: teksPenanda }).then(function (j) {
+      var tersimpan = (j && j.message) || {};
+      selesaikanHapusHistory(tersimpan.createdAt || Date.now(),
+        "Penanda bersih terkirim: history lama tersembunyi di semua perangkat yang sinkron. " +
+        "Server belum mendukung penghapusan fisik.");
+    });
+  }).catch(function (e) {
+    toast("Gagal menghapus history chat: " + e.message);
+  });
+}
+function dialogHapusHistoryChat() {
+  bukaModal("<h3>Hapus semua history chat?</h3>" +
+    '<p class="redup">Semua history chat Muse Talk sebelum penanda bersih akan disembunyikan ' +
+    "di semua perangkat Muse Galaxy yang sinkron, termasuk brief dan quest yang berasal dari " +
+    "history lama itu. Penghapusan fisik di server dicoba dulu; bila server belum mendukungnya, " +
+    "penanda bersih dikirim ke room dan history lama tetap tersembunyi saat sinkron. " +
+    "Tindakan ini tidak bisa dibatalkan dari aplikasi.</p>" +
+    '<div class="baris-tombol"><button class="btn bahaya" id="f-history-hapus">Ya, hapus semua history</button>' +
+    '<button class="btn" id="f-batal">Batal</button></div>');
+  $("f-batal").onclick = tutupModal;
+  $("f-history-hapus").onclick = function () { tutupModal(); hapusSemuaHistoryChat(); };
+}
 $("btn-talk-kembali").addEventListener("click", function () { pindahTab("akun"); });
 $("btn-talk-menu").addEventListener("click", function () {
   var menu = $("room-menu");
@@ -717,7 +843,7 @@ $("btn-talk-menu").addEventListener("click", function () {
     '<button id="rm-sync">⟳ Muat pesan &amp; quest dari server</button>' +
     '<button id="rm-polling">📊 Buat polling</button>' +
     '<button id="rm-nama">✎ Ganti nama saya (' + esc(state.pengaturan.namaSaya) + ")</button>" +
-    '<button id="rm-bersih">🧹 Bersihkan tampilan room lokal</button>';
+    '<button id="rm-hapus-history">🗑 Hapus semua history chat</button>';
   $("rm-sync").onclick = function () { menu.classList.add("tersembunyi"); muatDariServer(); };
   $("rm-nama").onclick = function () {
     var nama = prompt("Nama tampil kamu di room:", state.pengaturan.namaSaya);
@@ -726,11 +852,9 @@ $("btn-talk-menu").addEventListener("click", function () {
     }
     menu.classList.add("tersembunyi");
   };
-  $("rm-bersih").onclick = function () {
-    if (confirm("Bersihkan pesan room lokal? Pesan di server tidak terhapus.")) {
-      state.pesan = []; simpanSemua(); renderRoom();
-    }
+  $("rm-hapus-history").onclick = function () {
     menu.classList.add("tersembunyi");
+    dialogHapusHistoryChat();
   };
   $("rm-polling").onclick = function () {
     menu.classList.add("tersembunyi");
