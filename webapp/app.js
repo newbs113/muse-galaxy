@@ -942,8 +942,15 @@ function dataOffice() {
     if ((q.status === "Antre" || q.status === "Dikerjakan") && !quest[q.slotId]) quest[q.slotId] = q.judul;
   });
   window.MuseOffice.data(state.slots.map(function (s) {
+    /* Kepala karakter Office memakai avatar yang sama persis dengan
+       kartu Akun/Agent/Token: avatarSlot (manual > hasil pindai >
+       Omega bawaan khusus Mastermind/Omega), null = huruf awal.
+       dataOffice dipanggil dari renderSemua dan jalur avatar IPC,
+       jadi perubahan avatar ikut tersinkron saat Office terbuka. */
+    var foto = avatarSlot(s);
     return { id: s.id, nama: s.nama, peran: s.peran, warna: warnaSlot(s),
-      statusMasuk: !!s.statusMasuk, bekerja: !!s.bekerja };
+      statusMasuk: !!s.statusMasuk, bekerja: !!s.bekerja,
+      avatarSrc: foto ? foto.src : null };
   }), quest);
 }
 function mulaiOffice() {

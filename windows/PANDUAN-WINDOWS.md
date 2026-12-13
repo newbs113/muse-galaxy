@@ -52,9 +52,9 @@ npm run build
 
 Hasilnya ada di folder `windows/dist/`:
 
-- `Muse Galaxy Setup 1.6.4.exe` — installer NSIS (bisa pilih folder
+- `Muse Galaxy Setup 1.6.5.exe` — installer NSIS (bisa pilih folder
   install, membuat shortcut Desktop dan Start Menu).
-- `Muse-Galaxy-Portable-1.6.4.exe` — versi portable, langsung jalan
+- `Muse-Galaxy-Portable-1.6.5.exe` — versi portable, langsung jalan
   tanpa install.
 
 Pilihan lain:
@@ -86,7 +86,11 @@ Catatan:
 3. **Broadcast** / kirim brief dari **Muse Talk**: brief tercatat jadi
    quest tiap agent dan diisikan ke kolom chat jendela slot yang sedang
    terbuka — kamu yang menekan kirim di slotnya.
-4. **Office** memvisualisasikan para agent, **Quest** daftar tugasnya,
+4. **Office** memvisualisasikan para agent — kepala tiap karakter
+   memakai avatar slot yang sama dengan menu Akun/Agent/Token
+   (manual > hasil pindai akun > avatar Omega bawaan khusus
+   Mastermind/Omega; huruf awal hanya bila slot tidak punya avatar)
+   dan ikut berubah bila avatar slot berubah. **Quest** daftar tugasnya,
    **Monitor** ringkasannya.
 5. **Pengaturan** → isi URL + token server sinkronisasi PythonAnywhere-mu
    agar room dan quest tersinkron dengan aplikasi Android.

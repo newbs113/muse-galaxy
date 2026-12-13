@@ -7,6 +7,33 @@
   var slotData = [], questAktif = {}, bintang = [];
   var seret = null, cubit = null, karakterLayar = [];
   var onPilih = null;
+  /* Cache gambar avatar per src: satu Image untuk tiap avatar yang
+     sedang dipakai, tidak dibuat ulang tiap frame. Entri yang sudah
+     tidak dipakai slot mana pun dibuang saat data diperbarui. */
+  var cacheAvatar = {};
+
+  function ambilAvatar(src) {
+    if (!src || typeof src !== "string") return null;
+    var entri = cacheAvatar[src];
+    if (!entri) {
+      entri = { img: new Image(), siap: false, gagal: false };
+      cacheAvatar[src] = entri;
+      entri.img.onload = function () { entri.siap = true; };
+      entri.img.onerror = function () { entri.gagal = true; entri.siap = false; };
+      try { entri.img.src = src; } catch (e) { entri.gagal = true; }
+      if (entri.img.complete && entri.img.naturalWidth > 0) entri.siap = true;
+    }
+    return entri.siap && !entri.gagal ? entri.img : null;
+  }
+  function siapkanAvatar(slots) {
+    var dipakai = {};
+    (slots || []).forEach(function (s) {
+      if (s && s.avatarSrc) { dipakai[s.avatarSrc] = true; ambilAvatar(s.avatarSrc); }
+    });
+    Object.keys(cacheAvatar).forEach(function (src) {
+      if (!dipakai[src]) delete cacheAvatar[src];
+    });
+  }
 
   for (var i = 0; i < 130; i++) bintang.push({ x: Math.random(), y: Math.random() * 0.7, r: Math.random() * 1.6 + 0.4, f: Math.random() * 6.28 });
 
@@ -116,16 +143,46 @@
         /* badan */
         kotakIso(cx + jalanKecil - 19, cy - 24, 8 + goyang * .3, 38, 30, 52,
           s.warna, gelap(s.warna, .55), gelap(s.warna, .75), w, h);
-        /* kepala bola 3D */
+        /* kepala bola 3D: avatar slot yang sama dengan menu lain
+           (manual > hasil pindai > Omega bawaan untuk Mastermind),
+           dipotong lingkaran; huruf awal hanya fallback bila slot
+           tidak punya avatar atau gambarnya belum termuat/gagal. */
         var kepala = keLayar(iso(cx + jalanKecil, cy - 9, 96 + goyang), w, h);
         var kr = 27 * skala;
         var kg = ctx.createRadialGradient(kepala.x - kr * .4, kepala.y - kr * .45, kr * .15, kepala.x, kepala.y, kr);
         kg.addColorStop(0, "#ffffff"); kg.addColorStop(.35, s.warna); kg.addColorStop(1, gelap(s.warna, .45));
         ctx.fillStyle = kg; ctx.beginPath(); ctx.arc(kepala.x, kepala.y, kr, 0, 6.29); ctx.fill();
-        ctx.strokeStyle = "rgba(255,255,255,.65)"; ctx.lineWidth = 1.6; ctx.stroke();
-        ctx.fillStyle = "#fff"; ctx.font = "800 " + Math.round(24 * skala) + "px 'Segoe UI',sans-serif";
-        ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillText((s.nama || "?").charAt(0).toUpperCase(), kepala.x, kepala.y + 1);
+        var fotoKepala = ambilAvatar(s.avatarSrc);
+        if (fotoKepala) {
+          try {
+            ctx.save();
+            ctx.beginPath(); ctx.arc(kepala.x, kepala.y, kr, 0, 6.29); ctx.clip();
+            var skalaFoto = Math.max((kr * 2) / fotoKepala.naturalWidth,
+              (kr * 2) / fotoKepala.naturalHeight);
+            var lebarFoto = fotoKepala.naturalWidth * skalaFoto;
+            var tinggiFoto = fotoKepala.naturalHeight * skalaFoto;
+            ctx.drawImage(fotoKepala, kepala.x - lebarFoto / 2,
+              kepala.y - tinggiFoto / 2, lebarFoto, tinggiFoto);
+            /* highlight + bayangan bawah ringan agar tetap terasa bola */
+            var hg = ctx.createRadialGradient(kepala.x - kr * .42, kepala.y - kr * .48, kr * .08,
+              kepala.x, kepala.y, kr * 1.05);
+            hg.addColorStop(0, "rgba(255,255,255,.34)");
+            hg.addColorStop(.45, "rgba(255,255,255,0)");
+            hg.addColorStop(1, "rgba(0,0,0,.20)");
+            ctx.fillStyle = hg; ctx.fillRect(kepala.x - kr, kepala.y - kr, kr * 2, kr * 2);
+            ctx.restore();
+          } catch (e) {
+            try { ctx.restore(); } catch (e2) { /* abaikan */ }
+            fotoKepala = null;
+          }
+        }
+        ctx.strokeStyle = "rgba(255,255,255,.65)"; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(kepala.x, kepala.y, kr, 0, 6.29); ctx.stroke();
+        if (!fotoKepala) {
+          ctx.fillStyle = "#fff"; ctx.font = "800 " + Math.round(24 * skala) + "px 'Segoe UI',sans-serif";
+          ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.fillText((s.nama || "?").charAt(0).toUpperCase(), kepala.x, kepala.y + 1);
+        }
         /* antena status */
         var ax = kepala.x, ay = kepala.y - kr - 12 * skala;
         ctx.strokeStyle = "rgba(255,255,255,.7)"; ctx.lineWidth = 2;
@@ -241,7 +298,13 @@
       if (!jalan) { jalan = true; raf = requestAnimationFrame(gambar); }
     },
     berhenti: function () { jalan = false; cancelAnimationFrame(raf); },
-    data: function (slots, quest) { slotData = slots || []; questAktif = quest || {}; },
+    data: function (slots, quest) {
+      slotData = slots || []; questAktif = quest || {};
+      /* Muat avatar lebih awal + buang cache yang tak terpakai, agar
+         perubahan avatar (pindai/manual/hapus/reset) langsung
+         tercermin di kepala karakter tanpa restart. */
+      siapkanAvatar(slotData);
+    },
     resetKamera: function () { kamera = { x: 0, y: 0, zoom: 1 }; }
   };
 })(window);
