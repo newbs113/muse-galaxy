@@ -42,7 +42,7 @@ window.MuseKatalog = {
    "source": "https://satankun.pythonanywhere.com",
    "lokasi": "PythonAnywhere Joe: /home/satankun/muse-akun-sync/server.py • salinan Omega: ~/workspace/projects/muse-galaxy-server/server.py",
    "status": "Terinstall di Omega (terhubung)",
-   "versi": "Server v2.3",
+   "versi": "Server v2.4",
    "perintah": "Tolong pakai server sinkron Muse Galaxy dari source https://satankun.pythonanywhere.com (server milik Joe di PythonAnywhere; kode salinannya di ~/workspace/projects/muse-galaxy-server/server.py). Jangan pernah meminta/menulis token akses di chat — token hanya lewat penyimpanan aman/connector. Laporkan bila sudah terhubung."
   },
   {

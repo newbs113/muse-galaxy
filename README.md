@@ -140,7 +140,7 @@ slot atau menandai belum masuk membersihkan sesi. Slot lama yang sudah
 masuk tapi belum tercatat ditampilkan "belum tercatat" tanpa waktu
 karangan.
 
-## Menu Repositories + Skills (v1.7.0, auto-update v1.7.1)
+## Menu Repositories + Skills (v1.7.0, auto-update v1.7.1, katalog referensi v1.7.2)
 
 Dua menu katalog agar agent lain bisa langsung diperintahkan membuka
 menu tersebut lalu menginstall repo/skill yang dibutuhkan:
@@ -155,9 +155,9 @@ menu tersebut lalu menginstall repo/skill yang dibutuhkan:
   custom skill `yt_kids_purba`) lengkap dengan kategori, deskripsi,
   dan **source** SKILL.md-nya.
 
-Kedua menu tampil **halaman per halaman** (6 kartu/halaman, tombol
-Sebelumnya/Berikutnya + nomor halaman), dengan pencarian teks dan
-filter kategori. Tiap kartu punya tombol **Salin source** dan
+Kedua menu tampil **halaman per halaman** (pilihan 6/12/24 kartu per
+halaman sejak v1.7.2, tombol Sebelumnya/Berikutnya + nomor halaman
+berjendela), dengan pencarian teks dan filter kategori. Tiap kartu punya tombol **Salin source** dan
 **Salin perintah untuk agent** — teks perintah siap tempel ke DM/quest
 agent lain (mis. "Tolong install skill shopping dari source
 /opt/muse/skills/shopping/SKILL.md … Laporkan bila sudah
@@ -165,6 +165,22 @@ terinstall/terbaca."). Entri bisa ditambah/diubah/dihapus dari UI dan
 tersimpan lokal per perangkat, ada ekspor/impor JSON, dan tombol
 **Reset ke katalog Omega**. Token/kata sandi tidak pernah
 dicantumkan di katalog.
+
+**Katalog referensi (v1.7.2 + server v2.4):** batas katalog server
+naik dari 500 menjadi **5.000 entri per daftar** (body khusus
+`PUT /api/katalog` maks 16MB; endpoint lain tetap 2MB). Penjaga
+inventaris Omega juga membaca indeks repo referensi
+[awesome-muse-skills](https://github.com/aicodedecode/awesome-muse-skills)
+(901 skill original + 2.560 impor) dan memasukkannya ke menu Skills
+berstatus **"Katalog referensi — belum terinstall aktif"** dengan
+kategori berawalan "Referensi:", terpisah jelas dari skills yang
+benar-benar terinstall di Omega (yang terinstall menang bila namanya
+sama). Perintah salin untuk entri referensi menyuruh agent mereview
+SKILL.md-nya dulu dan menginstall sebagai custom skill hanya bila Joe
+menyetujui. Repositories bertambah entri repo referensi itu sendiri.
+Bila katalog terlalu besar untuk localStorage perangkat, aplikasi
+tetap memakainya dari memori sesi itu dan mengambilnya lagi dari
+server saat dibuka, tanpa crash.
 
 **Auto-update katalog (v1.7.1 + server v2.3):** katalog tidak lagi
 snapshot beku. Penjaga inventaris Omega (`katalog-sync.py` di sisi
@@ -182,6 +198,8 @@ lagi. Bila server belum diatur/masih versi lama/gagal, aplikasi
 memakai katalog bundel `webapp/katalog.js` (fallback offline).
 
 ## Riwayat versi
+
+- **1.7.2** — patch katalog besar: batas katalog server naik 500 → 5.000 entri per daftar (server v2.4, body `PUT /api/katalog` maks 16MB, endpoint lain tetap 2MB); menu Skills memuat katalog referensi awesome-muse-skills (3.461 skill berstatus "Katalog referensi — belum terinstall aktif", kategori "Referensi: …") di samping 58 skills terinstall Omega, Repositories bertambah repo referensinya; pilihan 6/12/24 kartu per halaman (tersimpan lokal), nomor halaman berjendela, jumlah tampil dengan pemisah ribuan, dan penyimpanan katalog lokal tahan kuota localStorage (gagal simpan = dipakai dari memori sesi, tidak crash).
 
 - **1.7.1** — patch auto-update katalog: server sinkron v2.3 menambah endpoint token-terproteksi `GET/PUT /api/katalog`; penjaga inventaris Omega mengirim katalog Repositories + Skills terbaru ke server hanya bila berubah, dan aplikasi mengambilnya otomatis saat sinkron/menu katalog dibuka (status update tampil di kedua menu) tanpa exe baru. Entri manual Joe jadi lapisan terpisah yang selalu menang (tambah/edit aman, hapus = tombstone lokal), katalog bundel `webapp/katalog.js` tetap jadi fallback offline, dan katalog lokal v1.7.0 dimigrasi otomatis.
 - **1.7.0** — revisi besar ketujuh: menu **Repositories** (10 repo/tool yang sudah diinstall Omega + source + perintah install) dan menu **Skills** (58 skills terinstall Omega + source SKILL.md), tampil halaman per halaman (6/halaman) dengan pencarian, filter kategori, tombol Salin source / Salin perintah untuk agent, tambah/edit/hapus entri lokal, ekspor/impor JSON, dan reset ke katalog bawaan Omega (`webapp/katalog.js`).

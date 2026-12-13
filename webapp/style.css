@@ -260,3 +260,5 @@ a.katalog-source{color:var(--cyan)}
 .katalog-nomor{padding:9px 14px;font-size:13px}
 .katalog-keterangan{font-size:13px}
 @media (max-width:860px){.katalog-grid{grid-template-columns:1fr}}
+.katalog-status-referensi{color:var(--emas);font-weight:700}
+.katalog-ellipsis{padding:0 2px}

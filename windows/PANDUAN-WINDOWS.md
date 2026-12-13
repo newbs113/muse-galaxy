@@ -52,9 +52,9 @@ npm run build
 
 Hasilnya ada di folder `windows/dist/`:
 
-- `Muse Galaxy Setup 1.7.1.exe` — installer NSIS (bisa pilih folder
+- `Muse Galaxy Setup 1.7.2.exe` — installer NSIS (bisa pilih folder
   install, membuat shortcut Desktop dan Start Menu).
-- `Muse-Galaxy-Portable-1.7.1.exe` — versi portable, langsung jalan
+- `Muse-Galaxy-Portable-1.7.2.exe` — versi portable, langsung jalan
   tanpa install.
 
 Pilihan lain:
@@ -94,13 +94,18 @@ Catatan:
    **Monitor** ringkasannya.
 5. **Repositories** dan **Skills**: katalog repo/tool dan skills yang
    sudah terinstall di Omega beserta source-nya, halaman per halaman
-   (6/halaman) dengan pencarian + filter kategori. Tombol **Salin
+   (pilihan 6/12/24 kartu per halaman) dengan pencarian + filter
+   kategori. Sejak v1.7.2 menu Skills juga memuat katalog referensi
+   awesome-muse-skills (3.461 skill, berstatus "Katalog referensi —
+   belum terinstall aktif", kategori berawalan "Referensi:") di samping
+   skills yang benar-benar terinstall di Omega; batas katalog server
+   naik jadi 5.000 entri per daftar (server v2.4). Tombol **Salin
    perintah untuk agent** menyalin teks perintah install siap tempel
    ke DM/quest agent lain; entri bisa ditambah/diubah/dihapus lokal,
    diekspor/diimpor JSON, atau direset ke katalog Omega. Sejak
    v1.7.1 katalognya **ter-update otomatis**: penjaga inventaris
    Omega mengirim katalog terbaru ke server sinkron
-   (`GET /api/katalog`, server v2.3) tiap ada repo/skill baru, dan
+   (`GET /api/katalog`, server v2.4) tiap ada repo/skill baru, dan
    aplikasi mengambilnya saat sinkron/menu katalog dibuka — tanpa
    perlu install exe baru. Entri manualmu tidak tertimpa update.
 6. **Pengaturan** → isi URL + token server sinkronisasi PythonAnywhere-mu
