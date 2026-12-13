@@ -405,7 +405,7 @@ function pantauAvatarSlot(id, win) {
   });
 }
 
-/* ---------- Baca token/usage otomatis per slot (v1.6.3) ----------
+/* ---------- Baca token/usage otomatis per slot (v1.6.4) ----------
    Jendela tersembunyi dengan partisi sesi slot itu sendiri membuka
    muse.ai, membuka dialog Settings > General, dan hanya mengambil
    baris teks yang relevan dengan usage/limit/token/reset/plan plus
@@ -546,7 +546,7 @@ const SKRIP_KUMPUL_USAGE = `(function () {
     for (var tingkat = 0; kini && tingkat < 9; tingkat++) {
       var t = teksEl(kini);
       if (t.length > 4000) break;
-      if (/paket\\s+(gratis|plus|pro|premium|ultimate)|token tambahan|additional tokens?/i.test(t)) {
+      if (/paket\\s+(gratis|power|maximum|plus|pro|premium|ultimate)|(?:free|power|maximum)\\s+plan|token tambahan|additional tokens?/i.test(t)) {
         terbaik = t;
         if (/diatur ulang|resets?/i.test(t) &&
             /token tambahan|additional tokens?/i.test(t)) break;
@@ -579,7 +579,7 @@ const SKRIP_KUMPUL_USAGE = `(function () {
   /* Semua baris kata kunci di dialog (tanpa batas 12 baris yang
      memotong bagian bawah blok), kontainer ditaruh paling depan agar
      tidak terpotong batas karakter. */
-  var kataKunci = /usage|limit|allowance|token|reset|plan|subscription|penggunaan|batas|kuota|paket|berlangganan|terpakai|digunakan|tambahan|diatur ulang|kedaluwarsa|sisa/i;
+  var kataKunci = /usage|limit|allowance|token|reset|plan|subscription|penggunaan|batas|kuota|paket|berlangganan|terpakai|digunakan|tambahan|diatur ulang|kedaluwarsa|sisa|power|maximum/i;
   var barisDialog = barisDari(teksEl(sumber));
   var relevanBaris = [], sudahAda = {};
   function tambahBaris(b) {

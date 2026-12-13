@@ -88,7 +88,7 @@ ditampilkan di room Muse Talk, hanya di thread agent tujuan. Epoch
 bersih `[[MG-BERSIH]]` berlaku juga untuk DM. Tanpa server terkonfigurasi,
 DM hanya tersimpan lokal di perangkat ini.
 
-## Menu Token (revisi 6, otomatis sejak v1.6.1, blok Penggunaan ID sejak v1.6.2, kontainer struktural v1.6.3)
+## Menu Token (revisi 6, otomatis sejak v1.6.1, blok Penggunaan ID sejak v1.6.2, kontainer struktural v1.6.3, jumlah angka v1.6.4)
 
 Dashboard monitoring token per agent dan total, **tanpa pengisian
 manual**. Di aplikasi desktop, proses utama Electron membuka jendela
@@ -109,9 +109,18 @@ berkala ±30 menit dan lewat tombol
 **Baca ulang token** di dashboard.
 
 Dashboard menampilkan per agent: progress persen limit utama terpakai +
-sisa, jenis limit, waktu reset, token tambahan (persen + sisa), plan
-bila terbaca, dan status pembacaan (Membaca… / Terbaca HH.MM / Belum
-terbaca / Gagal: alasan). Hasil terakhir disimpan lokal per slot;
+sisa, **jumlah angka token** (terpakai • sisa • total, format Indonesia),
+jenis limit, waktu reset, token tambahan (persen + sisa + angka
+terpakai/sisa/total), plan bila terbaca, dan status pembacaan
+(Membaca… / Terbaca HH.MM / Belum terbaca / Gagal: alasan), plus kotak
+ringkasan perkiraan total sisa token semua agent yang angkanya
+diketahui. Muse hanya melaporkan persen untuk limit utama, jadi
+angka limit utama adalah **perkiraan dari jatah mingguan paket**
+(Gratis ±100 juta — tidak dicetak resmi Meta, Power 500 juta, Maximum
+3 miliar token/minggu; persen Muse dibulatkan) dan selalu berlabel
+±/perkiraan; plan tak dikenal menampilkan persen saja tanpa total
+karangan. Angka token tambahan diturunkan dari sisa yang dilaporkan
+Muse dan persennya. Hasil terakhir disimpan lokal per slot;
 reset slot membersihkannya. Muse melaporkan usage terhadap allowance
 (persen limit), bukan saldo token eksak untuk limit utama. Bila slot
 belum login di aplikasi desktop atau tampilan muse.ai berubah,
@@ -133,6 +142,7 @@ karangan.
 
 ## Riwayat versi
 
+- **1.6.4** — patch token otomatis: dashboard Token menampilkan jumlah angka token tiap agent (terpakai • sisa • total), bukan hanya persentase — limit utama perkiraan berlabel ± dari jatah mingguan paket (Gratis ±100 jt, Power 500 jt, Maximum 3 M; parser/pengumpul mengenali Paket Power/Maximum dan Power/Maximum plan), token tambahan dari sisa yang dilaporkan Muse, plus kotak perkiraan total sisa token semua agent terbaca.
 - **1.6.3** — patch token otomatis: pengumpul mengambil kontainer blok Penggunaan secara struktural (bukan lagi judul + 12 baris) dan mengulang pengumpulan setelah gulir/jeda bila hasil masih sebagian, agar tanggal reset dan token tambahan ikut terbaca; parser menerima label dan nilai token tambahan yang terpisah beberapa baris.
 - **1.6.2** — patch token otomatis: pembaca mengambil blok Penggunaan Bahasa Indonesia apa adanya (Paket gratis, persen digunakan, batas mingguan diatur ulang, token tambahan sisa 1 M token = 1 miliar, tidak pernah kedaluwarsa) dengan navigasi dua langkah ikon menu → Pengaturan → Umum dan gulir ke blok Penggunaan, dipindai otomatis untuk semua slot tanpa membuka slot.
 - **1.6.1** — patch revisi 6: token tiap agent dibaca otomatis dari usage Muse (Settings > General) per slot yang sudah login dan ditampilkan di dashboard menu Token saja; field isian manual batas/terpakai/reset dihapus.

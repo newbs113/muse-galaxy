@@ -313,7 +313,7 @@
       " • durasi " + formatDurasi((sekarang || Date.now()) - slot.masukSejak);
   }
 
-  /* Parser usage/token resmi Muse (v1.6.3): teks yang dikumpulkan
+  /* Parser usage/token resmi Muse (v1.6.4): teks yang dikumpulkan
      proses utama dari dialog Settings > General slot yang sudah login
      (atau halaman subscriptions), plus elemen progressbar/meter.
      Muse melaporkan usage terhadap allowance: persen terpakai dari
@@ -382,7 +382,7 @@
       var awalSegmen = mTambahan.index;
       var akhirSegmen = Math.min(asli.length, awalSegmen + 700);
       var sisaSetelahLabel = asli.slice(awalSegmen + mTambahan[0].length, akhirSegmen);
-      var mJudulLain = /\n\s*(penggunaan|usage|paket\s+(?:gratis|plus|pro|premium|ultimate)|upgrade)\b/i
+      var mJudulLain = /\n\s*(penggunaan|usage|paket\s+(?:gratis|power|maximum|plus|pro|premium|ultimate)|upgrade)\b/i
         .exec(sisaSetelahLabel);
       if (mJudulLain) akhirSegmen = awalSegmen + mTambahan[0].length + mJudulLain.index;
       var segmen = asli.slice(awalSegmen, akhirSegmen);
@@ -418,7 +418,7 @@
        limit/usage/token agar persen lain di halaman tidak terbaca. */
     var polaUtama = [
       /* Blok Penggunaan ID: "Paket gratis  75% digunakan". */
-      /paket\s+(?:gratis|plus|pro|premium|ultimate)\b[^%]{0,60}?(\d+(?:[.,]\d+)?)\s*%\s*(?:digunakan|terpakai)/i,
+      /paket\s+(?:gratis|power|maximum|plus|pro|premium|ultimate)\b[^%]{0,60}?(\d+(?:[.,]\d+)?)\s*%\s*(?:digunakan|terpakai)/i,
       /(\d+(?:[.,]\d+)?)\s*%\s*(?:of\s+)?(?:the\s+|your\s+)?((?:free\s+)?(?:weekly|monthly|daily)\s+)?(?:limit|allowance)/i,
       /(\d+(?:[.,]\d+)?)\s*%\s*(?:dari\s+)?(?:batas|kuota)\s+((?:mingguan|bulanan|harian)(?:\s+gratis)?)?/i,
       /(?:limit|allowance|usage|batas|kuota|penggunaan)[^\n%]{0,60}?(\d+(?:[.,]\d+)?)\s*%\s*(?:used|terpakai|digunakan)?/i,
@@ -477,14 +477,14 @@
 
     /* Plan hanya bila teksnya eksplisit, tidak ditebak dari limit.
        Tampilan ID "Paket gratis" dipertahankan apa adanya. */
-    var mPaket = /paket\s+(gratis|plus|pro|premium|ultimate)\b/i.exec(asli);
+    var mPaket = /paket\s+(gratis|power|maximum|plus|pro|premium|ultimate)\b/i.exec(asli);
     if (mPaket) {
       var namaPaket = mPaket[1].toLowerCase();
       hasil.plan = "Paket " + (namaPaket === "gratis" ? "gratis" :
         namaPaket.charAt(0).toUpperCase() + namaPaket.slice(1));
     } else {
-      var mPlan = /(?:current plan|your plan|plan|berlangganan)\s*[:\-]?\s*(free|plus|pro|premium|ultimate)\b/i.exec(asli) ||
-        /\b(free|plus|pro|premium|ultimate)\s+plan\b/i.exec(asli);
+      var mPlan = /(?:current plan|your plan|plan|berlangganan)\s*[:\-]?\s*(free|power|maximum|plus|pro|premium|ultimate)\b/i.exec(asli) ||
+        /\b(free|power|maximum|plus|pro|premium|ultimate)\s+plan\b/i.exec(asli);
       if (mPlan) {
         var namaPlan = mPlan[1].toLowerCase();
         hasil.plan = namaPlan.charAt(0).toUpperCase() + namaPlan.slice(1);
@@ -493,6 +493,49 @@
 
     if (hasil.persenTerpakai == null && !hasil.tambahan) return null;
     return hasil;
+  }
+
+  /* Jumlah angka token dari usage terbaca (v1.6.4). Muse hanya
+     melaporkan persen untuk limit utama, jadi angka limit utama
+     diturunkan dari jatah mingguan paket dan SELALU perkiraan
+     (persen Muse dibulatkan; jatah Gratis ±100 juta/minggu tidak
+     dicetak resmi Meta, Power 500 juta dan Maximum 3 miliar resmi
+     di Help Center Meta). Plan tak dikenal/tak terbaca -> utama
+     null, dashboard menampilkan persen saja, tidak mengarang total.
+     Token tambahan: total diturunkan dari sisa yang dilaporkan
+     Muse dan persennya; bila tidak bisa diturunkan, hanya sisa
+     yang diketahui yang dikembalikan. */
+  var JATAH_MINGGUAN = { gratis: 100000000, power: 500000000,
+    maximum: 3000000000 };
+  function angkaTokenUsage(usage) {
+    if (!usage) return null;
+    var utama = null, tambahan = null;
+    var plan = String(usage.plan || "").toLowerCase();
+    var kunci = /\b(gratis|free)\b/.test(plan) ? "gratis"
+      : /\bpower\b/.test(plan) ? "power"
+      : /\bmaximum\b/.test(plan) ? "maximum" : null;
+    if (kunci && usage.persenTerpakai != null && isFinite(usage.persenTerpakai)) {
+      var total = JATAH_MINGGUAN[kunci];
+      var persen = Math.max(0, Math.min(100, usage.persenTerpakai));
+      var terpakai = Math.round(persen / 100 * total);
+      utama = { paket: kunci, total: total, terpakai: terpakai,
+        sisa: total - terpakai, perkiraan: true };
+    }
+    var t = usage.tambahan;
+    if (t && t.sisaToken != null && isFinite(t.sisaToken)) {
+      var sisaTambahan = Math.max(0, Math.round(t.sisaToken));
+      tambahan = { total: null, terpakai: null, sisa: sisaTambahan,
+        perkiraan: false };
+      if (t.persenTerpakai != null && isFinite(t.persenTerpakai) &&
+          t.persenTerpakai < 100) {
+        var persenT = Math.max(0, t.persenTerpakai);
+        tambahan.total = Math.round(sisaTambahan / (1 - persenT / 100));
+        tambahan.terpakai = tambahan.total - sisaTambahan;
+        tambahan.perkiraan = persenT > 0;
+      }
+    }
+    if (!utama && !tambahan) return null;
+    return { utama: utama, tambahan: tambahan };
   }
 
   var api = { AWAL_POLLING: AWAL_POLLING, AWAL_SUARA: AWAL_SUARA, AWAL_BERSIH: AWAL_BERSIH,
@@ -506,7 +549,8 @@
     AWAL_DM: AWAL_DM, bungkusDM: bungkusDM, parseDM: parseDM, adalahDM: adalahDM,
     cocokPengirim: cocokPengirim, lastSeenAgent: lastSeenAgent, statusAgent: statusAgent,
     waktuRelatif: waktuRelatif, estimasiToken: estimasiToken, aktivitasToken: aktivitasToken,
-    formatDurasi: formatDurasi, teksSesi: teksSesi, parseUsageMuse: parseUsageMuse };
+    formatDurasi: formatDurasi, teksSesi: teksSesi, parseUsageMuse: parseUsageMuse,
+    angkaTokenUsage: angkaTokenUsage };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.MuseLogic = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -1094,6 +1094,19 @@ $("agent-composer-teks").addEventListener("keydown", function (e) {
 function formatAngka(n) {
   return String(Math.round(n || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 }
+/* Ringkas Indonesia untuk kotak ringkasan: 1,03 M / 75 jt / 250 rb.
+   Angka penuh tetap ditampilkan di kartu per agent. */
+function formatRingkasToken(n) {
+  n = Math.round(n || 0);
+  var satuan = [[1e9, " M"], [1e6, " jt"], [1e3, " rb"]];
+  for (var i = 0; i < satuan.length; i++) {
+    if (Math.abs(n) >= satuan[i][0]) {
+      var v = Math.round(n / satuan[i][0] * 100) / 100;
+      return String(v).replace(".", ",") + satuan[i][1];
+    }
+  }
+  return formatAngka(n);
+}
 var membacaToken = {}; // slotId -> true selama pembacaan berjalan/antre
 var bacaTokenSemuaBerjalan = false;
 function alasanTokenTeks(alasan) {
@@ -1202,12 +1215,16 @@ function blokTokenResmi(s) {
       "</p>" + status + "</div>";
   }
   var html = '<div class="token-resmi">';
+  /* Jumlah angka token (v1.6.4): limit utama perkiraan dari jatah
+     mingguan paket (persen Muse dibulatkan), token tambahan dari
+     sisa yang dilaporkan Muse. Plan tak dikenal -> persen saja. */
+  var angka = L.angkaTokenUsage(u);
   if (u.persenTerpakai != null) {
     var persen = Math.max(0, Math.min(100, u.persenTerpakai));
     var sisa = Math.round((100 - persen) * 10) / 10;
     /* Tampilkan blok Penggunaan apa adanya, mis.: "Paket gratis •
-       75% digunakan (sisa 25%)" lalu "Batas mingguan diatur ulang
-       pada 18 Des". */
+       75% digunakan (sisa 25%)", lalu angka perkiraannya, lalu
+       "Batas mingguan diatur ulang pada 18 Des". */
     var labelPlan = u.plan
       ? (/^paket\b/i.test(u.plan) ? esc(u.plan) : "plan " + esc(u.plan)) + " • "
       : "";
@@ -1218,12 +1235,18 @@ function blokTokenResmi(s) {
       '" style="width:' + persen + '%"></div></div>' +
       '<p class="token-angka">' + labelPlan + "<b>" + persen +
       "% digunakan</b> (sisa " + sisa + "%)" +
-      (!periode && u.jenisLimit ? " • limit " + esc(u.jenisLimit) : "") + "</p>" +
-      (u.reset
-        ? '<p class="redup">' + (periode
-            ? "Batas " + esc(periode) + " diatur ulang pada " + esc(u.reset)
-            : "Reset: " + esc(u.reset)) + "</p>"
-        : (periode ? '<p class="redup">Batas ' + esc(periode) + "</p>" : ""));
+      (!periode && u.jenisLimit ? " • limit " + esc(u.jenisLimit) : "") + "</p>";
+    if (angka && angka.utama) {
+      html += '<p class="token-angka-jumlah">±' + formatAngka(angka.utama.terpakai) +
+        " terpakai • sisa ±" + formatAngka(angka.utama.sisa) +
+        " dari ±" + formatAngka(angka.utama.total) +
+        ' token/minggu <span class="redup">(perkiraan dari jatah paket)</span></p>';
+    }
+    html += (u.reset
+      ? '<p class="redup">' + (periode
+          ? "Batas " + esc(periode) + " diatur ulang pada " + esc(u.reset)
+          : "Reset: " + esc(u.reset)) + "</p>"
+      : (periode ? '<p class="redup">Batas ' + esc(periode) + "</p>" : ""));
   }
   if (u.tambahan) {
     var t = u.tambahan;
@@ -1233,6 +1256,15 @@ function blokTokenResmi(s) {
     html += '<p class="redup">Token tambahan ' +
       (t.persenTerpakai != null ? t.persenTerpakai + "% digunakan" : "terbaca") +
       (rincian.length ? " (" + rincian.join(", ") + ")" : "") + "</p>";
+    if (angka && angka.tambahan) {
+      var at = angka.tambahan;
+      html += '<p class="token-angka-jumlah">' +
+        (at.total != null
+          ? (at.perkiraan ? "±" : "") + formatAngka(at.terpakai) +
+            " terpakai • sisa " + formatAngka(at.sisa) +
+            " dari " + (at.perkiraan ? "±" : "") + formatAngka(at.total) + " token"
+          : "sisa " + formatAngka(at.sisa) + " token") + "</p>";
+    }
   }
   return html + status + "</div>";
 }
@@ -1259,6 +1291,10 @@ function renderToken() {
   });
   var total = { hariIni: 0, tujuhHari: 0, total: 0 };
   var terbaca = 0, jumlahPersen = 0, persenTerhitung = 0;
+  /* Total sisa token semua agent yang angkanya diketahui (limit
+     utama sisa perkiraan + token tambahan sisa); agent yang plan/
+     angkanya tidak diketahui tidak ikut dijumlah, tidak dikarang. */
+  var totalSisaToken = 0, sisaTerhitung = 0;
   perAgent.forEach(function (x) {
     total.hariIni += x.aktivitas.hariIni.token;
     total.tujuhHari += x.aktivitas.tujuhHari.token;
@@ -1266,11 +1302,20 @@ function renderToken() {
     var u = x.slot.usageToken;
     if (u && u.dibacaPada && (u.persenTerpakai != null || u.tambahan)) terbaca++;
     if (u && u.persenTerpakai != null) { jumlahPersen += u.persenTerpakai; persenTerhitung++; }
+    var angka = u ? L.angkaTokenUsage(u) : null;
+    if (angka && (angka.utama || angka.tambahan)) {
+      if (angka.utama) totalSisaToken += angka.utama.sisa;
+      if (angka.tambahan) totalSisaToken += angka.tambahan.sisa;
+      sisaTerhitung++;
+    }
   });
   ringkasan.innerHTML = [
     [state.slots.length, "Total agent"],
     [terbaca + "/" + state.slots.length, "Token terbaca otomatis"],
     [persenTerhitung ? Math.round(jumlahPersen / persenTerhitung) + "%" : "—", "Rata-rata limit terpakai"],
+    [sisaTerhitung ? "±" + formatRingkasToken(totalSisaToken) : "—",
+      "Perkiraan total sisa token semua agent terbaca" +
+      (sisaTerhitung ? " (" + formatAngka(totalSisaToken) + " token)" : "")],
     ["±" + formatAngka(total.hariIni), "Estimasi aktivitas hari ini"],
     ["±" + formatAngka(total.tujuhHari), "Estimasi aktivitas 7 hari"],
     ["±" + formatAngka(total.total), "Estimasi aktivitas total"]

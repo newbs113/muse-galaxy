@@ -233,5 +233,6 @@ select:focus,input:focus,textarea:focus{outline:2px solid rgba(34,211,238,.6)}
 /* Token otomatis (v1.6.1) */
 .token-resmi{margin-top:12px}
 .token-angka{margin:8px 0 2px;font-size:15px}
+.token-angka-jumlah{margin:2px 0 4px;font-size:14px;font-variant-numeric:tabular-nums}
 .token-status{margin-top:6px;font-size:12px}
 .btn[disabled]{opacity:.55;cursor:wait}
