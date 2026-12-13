@@ -196,3 +196,36 @@ select:focus,input:focus,textarea:focus{outline:2px solid rgba(34,211,238,.6)}
   .baris-pesan{max-width:94%}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* Agent + Token + sesi login (revisi 6) */
+.sesi-login{font-size:12px;color:var(--redup);margin-top:2px}
+.agent-layout{display:grid;grid-template-columns:320px 1fr;gap:18px;align-items:start}
+.daftar-agent{display:flex;flex-direction:column;gap:10px}
+.baris-agent{display:flex;align-items:center;gap:12px;width:100%;text-align:left;position:relative;
+  padding:12px 14px;border-radius:20px;border:1px solid var(--garis);background:var(--kaca);
+  backdrop-filter:blur(14px);color:var(--teks);cursor:pointer;transition:all .25s;
+  box-shadow:0 16px 34px rgba(0,0,0,.4)}
+.baris-agent:hover{transform:translateY(-2px)}
+.baris-agent.aktif{border-color:rgba(167,139,250,.7);box-shadow:0 0 0 2px rgba(124,58,237,.45),0 18px 38px rgba(0,0,0,.45)}
+.baris-agent .avatar,.agent-thread-kepala .avatar,.token-kepala .avatar{width:52px;height:52px;font-size:20px;margin:0;flex:0 0 auto}
+.agent-info{display:flex;flex-direction:column;gap:2px;min-width:0}
+.status-agent{font-size:13px;font-weight:700}
+.status-agent.bekerja{color:var(--cyan)} .status-agent.siap{color:var(--hijau)}
+.status-agent.idle{color:var(--emas)} .status-agent.belum{color:var(--redup)}
+.last-seen{font-size:12px;color:var(--redup)}
+.badge-dm{position:static;margin-left:auto;flex:0 0 auto}
+.agent-thread{display:flex;flex-direction:column;height:calc(100vh - 190px);min-height:420px;margin:0}
+.agent-thread-kepala{display:flex;align-items:center;gap:12px;padding-bottom:12px;border-bottom:1px solid var(--garis)}
+.agent-thread-pesan{flex:1}
+.agent-composer{margin-top:10px}
+.token-kepala{display:flex;align-items:center;gap:12px}
+.token-grafik{height:14px;border-radius:999px;background:rgba(10,8,32,.6);border:1px solid var(--garis);margin:14px 0 4px;overflow:hidden}
+.token-batang{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--ungu),var(--magenta));transition:width .6s}
+.token-bar{height:16px;border-radius:999px;background:rgba(10,8,32,.6);border:1px solid var(--garis);overflow:hidden;margin-top:10px}
+.token-isi{height:100%;background:linear-gradient(90deg,#0d9488,var(--hijau));transition:width .6s}
+.token-isi.waspada{background:linear-gradient(90deg,#d97706,var(--emas))}
+.token-isi.kritis{background:linear-gradient(90deg,#e11d48,var(--merah))}
+@media (max-width:860px){
+  .agent-layout{grid-template-columns:1fr}
+  .agent-thread{height:calc(100vh - 320px)}
+}

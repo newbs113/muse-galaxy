@@ -65,8 +65,53 @@ Setelah rute itu terpasang dan server di-reload, tombol hapus history
 akan menghapus pesan secara fisik dari server dan aplikasi menampilkan
 konfirmasi "History chat terhapus dari server."
 
+
+## Menu Agent dan protokol DM (revisi 6)
+
+Menu **Agent** menampilkan semua slot dengan avatar, status turunan
+(Bekerja bila ada quest Antre/Dikerjakan, Siap bila sudah masuk dan
+aktivitas terakhir <15 menit, Idle bila sudah masuk tapi lebih lama,
+Belum masuk), dan last seen (aktivitas terakhir yang aplikasi ketahui:
+slot dibuka, pesan terakhir pengirim itu, atau quest terakhirnya).
+
+Klik agent membuka chat pribadi terpisah. Pesan pribadi dikirim lewat
+server sinkron yang sama dengan penanda di awal teks:
+
+```
+[[MG-DM:<slotId>]] isi pesan
+```
+
+Contoh balasan agent: `POST /api/messages` dengan `sender` nama agent
+itu, `role` perannya, `kind` `pesan`, dan `text` diawali penanda yang
+sama persis, misalnya `[[MG-DM:slot123]] Siap, tuan.`. Pesan DM tidak
+ditampilkan di room Muse Talk, hanya di thread agent tujuan. Epoch
+bersih `[[MG-BERSIH]]` berlaku juga untuk DM. Tanpa server terkonfigurasi,
+DM hanya tersimpan lokal di perangkat ini.
+
+## Menu Token (revisi 6)
+
+Dashboard monitoring token per agent dan total. Muse tidak menyediakan
+API token per akun ke aplikasi ini, jadi angka otomatis adalah
+**estimasi aktivitas** dari pesan dan quest yang aplikasi punya
+(±4 karakter per token) untuk hari ini, 7 hari, dan total — bukan kuota
+resmi Muse. Batas token, token terpakai, dan tanggal reset dapat diisi
+manual per slot lewat Edit slot di menu Akun (dari halaman usage Muse);
+dashboard lalu menampilkan progress bar persen dan sisa.
+
+## Sesi login di menu Akun (revisi 6)
+
+Tiap kartu slot menampilkan sesi login: sejak kapan dan durasinya,
+berdetak tiap menit. Waktu dicatat saat slot ditandai sudah masuk di
+Edit slot, saat avatar akun terdeteksi, atau saat slot dibuka dalam
+keadaan sudah masuk (dua yang terakhir berlabel "terpantau sejak",
+karena itu waktu observasi aplikasi, bukan waktu login persis). Reset
+slot atau menandai belum masuk membersihkan sesi. Slot lama yang sudah
+masuk tapi belum tercatat ditampilkan "belum tercatat" tanpa waktu
+karangan.
+
 ## Riwayat versi
 
+- **1.6.0** — revisi besar keenam: menu Agent (chat pribadi per agent dengan penanda DM `[[MG-DM:<slotId>]]`, status, last seen, avatar, badge belum dibaca), menu Token (dashboard estimasi token aktivitas + batas/pemakaian manual per slot), dan sesi login tiap agent di menu Akun.
 - **1.5.0** — revisi besar kelima: hapus semua history chat Muse Talk dari menu room, dengan percobaan `DELETE /api/messages` ke server dan fallback penanda bersih `[[MG-BERSIH]]` sebagai epoch yang menyembunyikan pesan/brief/quest lama di semua perangkat yang sinkron.
 - **1.4.1** — patch avatar: pemindai avatar slot diperkuat dengan fallback tangkapan elemen, avatar manual per slot, dan avatar Omega bawaan untuk slot Mastermind/Omega serta bubble pengirim Omega.
 - **1.4.0** — empat revisi besar: (1) tombol hapus semua quest, (2) avatar slot terintegrasi dari web app masing-masing, (3) Omega masuk room Muse Talk lewat server sinkronisasi, (4) auto-refresh Muse Talk/brief/quest dari server.

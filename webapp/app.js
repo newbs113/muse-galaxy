@@ -47,6 +47,8 @@ var state = {
   // persisten agar history lama tetap tersembunyi walau server masih
   // mengembalikan pesan sebelum penanda.
   epochBersih: muat("epochBersih", 0),
+  // Waktu DM terakhir dibaca per slot (revisi 6) untuk badge belum dibaca.
+  dmTerbaca: muat("dmTerbaca", {}),
   pengaturan: muat("pengaturan", { bahasa: "id", tampilan: "grid", tema: "aurora", wallpaper: "gradien", namaSaya: "Joe" }),
   server: muat("server", { url: "", token: "" }),
   lampiranLokal: {}
@@ -64,6 +66,7 @@ function simpanSemua() {
   simpan("questTerhapus", state.questTerhapus.slice(-2000));
   simpan("pesan", state.pesan.slice(-300)); simpan("epochBersih", state.epochBersih || 0);
   simpan("pengaturan", state.pengaturan); simpan("server", state.server);
+  simpan("dmTerbaca", state.dmTerbaca);
 }
 function tandaiQuestTerhapus(ids) {
   var ada = {};
@@ -234,7 +237,8 @@ function muatDariServer(opsi) {
       state.pesan.forEach(function (m) { idPesanLama[m.id] = true; });
       /* Gema pesan sendiri dari server tidak dihitung pesan baru. */
       var jumlahPesanBaru = pesanBaru.filter(function (m) {
-        return !idPesanLama[m.id] && m.sender !== state.pengaturan.namaSaya;
+        return !idPesanLama[m.id] && m.sender !== state.pengaturan.namaSaya &&
+          !L.adalahDM(m.text);
       }).length;
       /* Cerminkan tindakan agent ke penanda slot: quest aktif yang baru/
          berubah menyalakan "bekerja", quest yang masuk Review/Selesai
@@ -269,7 +273,7 @@ function muatDariServer(opsi) {
       simpanSemua();
       /* Render seperlunya saja: composer tidak disentuh, jadi ketikan
          dan fokus pengguna aman. */
-      renderQuest(); renderRoom(); renderMonitor(); dataOffice();
+      renderQuest(); renderRoom(); renderMonitor(); renderAgent(); renderToken(); dataOffice();
       if (slotBerubah) renderSlot();
       if (jumlahPesanBaru > 0) {
         if (tabAktif === "talk" && dekatBawah) {
@@ -323,7 +327,9 @@ function pindahTab(nama) {
   }
   /* Tab yang menampilkan data server langsung disegarkan, tanpa
      menunggu interval berikutnya. */
-  if (["talk", "quest", "monitor", "office"].indexOf(nama) >= 0) sinkronSegera();
+  if (nama === "agent") { renderAgent(); gulirThreadAgent(); }
+  if (nama === "token") renderToken();
+  if (["talk", "quest", "monitor", "office", "agent", "token"].indexOf(nama) >= 0) sinkronSegera();
 }
 document.addEventListener("visibilitychange", function () {
   if (document.hidden) {
@@ -393,6 +399,17 @@ function avatarHTML(s, kecil) {
     esc((s.nama || "?").charAt(0).toUpperCase()) +
     (s.badge ? '<span class="badge-angka">' + s.badge + "</span>" : "") + "</div>";
 }
+/* Catat awal sesi login hanya saat transisi masuk benar-benar
+   teramati app. sumber "ditandai" = Joe menandai sudah masuk di Edit
+   slot; "terpantau" = app melihat slot sudah masuk (avatar terdeteksi
+   / slot dibuka dalam keadaan masuk), jadi waktunya waktu observasi,
+   bukan waktu login persis. */
+function catatSesiMasuk(s, sumber) {
+  if (!s || !s.statusMasuk || s.masukSejak) return false;
+  s.masukSejak = Date.now(); s.masukSumber = sumber || "terpantau";
+  return true;
+}
+function bersihkanSesi(s) { delete s.masukSejak; delete s.masukSumber; }
 function renderSlot() {
   var grid = $("grid-slot");
   grid.className = "grid-slot" + (state.pengaturan.tampilan === "list" ? " list" : "");
@@ -401,6 +418,7 @@ function renderSlot() {
       avatarHTML(s) +
       '<div class="nama-slot">' + esc(s.nama) + (s.peran ? '<span class="badge-peran">' + esc(s.peran) + "</span>" : "") + "</div>" +
       '<div class="status-slot">' + statusSlotTeks(s) + "</div>" +
+      '<div class="sesi-login" data-sesi-slot="' + esc(s.id) + '">' + esc(L.teksSesi(s)) + "</div>" +
       '<div class="aksi-slot"><button class="btn utama" data-aksi="buka">' + teks().bukaSlot + "</button>" +
       '<button class="btn" data-aksi="brief">' + teks().kirimBrief + "</button></div>" +
       '<div class="edit-reset"><button data-aksi="edit">Edit</button> • <button class="reset" data-aksi="reset">Reset</button></div>' +
@@ -424,7 +442,9 @@ function renderSlot() {
   renderTargetComposer(); renderFilterAgent();
 }
 function bukaSlot(s) {
-  s.terakhir = Date.now(); s.badge = 0; simpanSemua(); renderSlot();
+  s.terakhir = Date.now(); s.badge = 0;
+  catatSesiMasuk(s, "terpantau");
+  simpanSemua(); renderSlot(); renderAgent();
   if (window.museGalaxy && window.museGalaxy.bukaSlot) {
     window.museGalaxy.bukaSlot(s.id, s.nama);
     toast("Slot " + s.nama + " dibuka di jendela terpisah (sesi terisolasi).");
@@ -436,6 +456,7 @@ function bukaSlot(s) {
 function resetSlot(s) {
   if (!confirm("Reset slot " + s.nama + "? Status masuk, avatar tersimpan, dan penanda lokal slot ini dibersihkan. Akun Muse-nya tidak terhapus.")) return;
   s.statusMasuk = false; s.bekerja = false; s.badge = 0;
+  bersihkanSesi(s);
   delete s.avatar; delete s.avatarDiperbarui; delete s.avatarManual;
   if (window.museGalaxy && window.museGalaxy.resetSlot) window.museGalaxy.resetSlot(s.id);
   simpanSemua(); renderSemua(); toast("Slot " + s.nama + " direset.");
@@ -477,6 +498,9 @@ function dialogSlot(s) {
     }).join("") + "</select></label>" +
     '<label>Email akun (catatan saja)<input id="f-email" value="' + esc(s.email || "") + '" placeholder="nama@email.com"></label>' +
     '<label><input type="checkbox" id="f-masuk"' + (s.statusMasuk ? " checked" : "") + ' style="width:auto"> Sudah masuk (penanda manual di web)</label>' +
+    '<label>Batas token (manual, dari halaman usage Muse)<input id="f-batas-token" type="number" min="0" step="1" value="' + esc(s.batasToken || "") + '" placeholder="mis. 100000"></label>' +
+    '<label>Token terpakai (manual)<input id="f-token-terpakai" type="number" min="0" step="1" value="' + esc(s.tokenTerpakai || "") + '" placeholder="mis. 25000"></label>' +
+    '<label>Tanggal reset token<input id="f-token-reset" type="date" value="' + esc(s.tokenReset || "") + '"></label>' +
     '<label>Avatar manual (menang atas hasil pindai akun)' +
     '<input type="file" id="f-avatar-manual" accept="image/*"></label>' +
     '<div id="f-avatar-pratinjau">' + avatarHTML(s, true) + "</div>" +
@@ -516,7 +540,17 @@ function dialogSlot(s) {
     var nama = $("f-nama").value.trim();
     if (!nama) { toast("Nama slot wajib diisi."); return; }
     s.nama = nama; s.peran = $("f-peran").value; s.email = $("f-email").value.trim();
+    var masukSebelum = !!s.statusMasuk;
     s.statusMasuk = $("f-masuk").checked;
+    if (s.statusMasuk && !masukSebelum) { bersihkanSesi(s); catatSesiMasuk(s, "ditandai"); }
+    else if (!s.statusMasuk) bersihkanSesi(s);
+    var angkaToken = function (id) {
+      var v = parseInt($(id).value, 10);
+      return isFinite(v) && v > 0 ? v : 0;
+    };
+    s.batasToken = angkaToken("f-batas-token");
+    s.tokenTerpakai = angkaToken("f-token-terpakai");
+    s.tokenReset = $("f-token-reset").value || "";
     if (avatarManualBaru === null) delete s.avatarManual;
     else if (typeof avatarManualBaru === "string") s.avatarManual = avatarManualBaru;
     if (baru) state.slots.push(s);
@@ -680,7 +714,7 @@ function renderRoom() {
     esc(state.pengaturan.namaSaya.charAt(0).toUpperCase()) + "</div>";
   $("room-jumlah").textContent = peserta;
   var html = state.pesan.filter(function (m) {
-    return !L.adalahQuest(m.text) && !L.adalahPenandaBersih(m.text);
+    return !L.adalahQuest(m.text) && !L.adalahPenandaBersih(m.text) && !L.adalahDM(m.text);
   }).map(function (m) {
     var p = L.parsePesan(m.text);
     if (p.lampiran) return gelembungLampiran(m, p);
@@ -932,6 +966,190 @@ function mulaiOffice() {
 }
 $("btn-office-reset").addEventListener("click", function () { window.MuseOffice.resetKamera(); });
 
+/* ---------- Agent: chat pribadi, status, last seen (revisi 6) ---------- */
+var agentAktifId = "";
+function pesanDM(slotId) {
+  return state.pesan.filter(function (m) {
+    var dm = L.parseDM(m.text);
+    return dm && dm.slotId === slotId;
+  });
+}
+function dmBelumDibaca(s) {
+  var terbaca = state.dmTerbaca[s.id] || 0;
+  return pesanDM(s.id).filter(function (m) {
+    return m.sender !== state.pengaturan.namaSaya && (m.createdAt || 0) > terbaca;
+  }).length;
+}
+function tandaiDMDibaca(slotId) {
+  var maks = state.dmTerbaca[slotId] || 0;
+  pesanDM(slotId).forEach(function (m) {
+    if ((m.createdAt || 0) > maks) maks = m.createdAt;
+  });
+  if (maks !== (state.dmTerbaca[slotId] || 0)) {
+    state.dmTerbaca[slotId] = maks; simpan("dmTerbaca", state.dmTerbaca);
+  }
+}
+function kelasStatusAgent(status) {
+  return status === "Bekerja" ? "bekerja" : status === "Siap" ? "siap" :
+    status === "Idle" ? "idle" : "belum";
+}
+function renderAgent() {
+  var daftar = $("daftar-agent");
+  if (!daftar) return;
+  if (!slotById(agentAktifId)) agentAktifId = state.slots.length ? state.slots[0].id : "";
+  /* Thread yang sedang dibuka dianggap dibaca. */
+  if (tabAktif === "agent" && agentAktifId) tandaiDMDibaca(agentAktifId);
+  daftar.innerHTML = state.slots.length ? state.slots.map(function (s) {
+    var ls = L.lastSeenAgent(s, state.pesan, state.quests);
+    var status = L.statusAgent(s, state.quests, ls);
+    var belum = dmBelumDibaca(s);
+    return '<button class="baris-agent' + (s.id === agentAktifId ? " aktif" : "") +
+      '" data-agent="' + esc(s.id) + '">' + avatarHTML(s, true) +
+      '<span class="agent-info"><b>' + esc(s.nama) +
+      (s.peran ? '<span class="badge-peran">' + esc(s.peran) + "</span>" : "") + "</b>" +
+      '<span class="status-agent ' + kelasStatusAgent(status) + '">● ' + esc(status) + "</span>" +
+      '<span class="last-seen">Terakhir terlihat: ' +
+      (ls ? esc(L.waktuRelatif(ls)) + " • " + jam(ls) : "belum tercatat") + "</span></span>" +
+      (belum ? '<span class="badge-angka badge-dm">' + belum + "</span>" : "") + "</button>";
+  }).join("") : '<div class="kartu"><p class="redup">Belum ada slot agent. Tambah slot di menu Akun.</p></div>';
+  daftar.querySelectorAll("[data-agent]").forEach(function (el) {
+    el.addEventListener("click", function () {
+      agentAktifId = el.dataset.agent;
+      tandaiDMDibaca(agentAktifId);
+      renderAgent(); gulirThreadAgent();
+      var kotak = $("agent-composer-teks"); if (kotak) kotak.focus();
+    });
+  });
+  renderThreadAgent();
+}
+function gulirThreadAgent() {
+  var el = $("agent-thread-pesan");
+  if (el) el.scrollTop = el.scrollHeight;
+}
+function renderThreadAgent() {
+  var kepala = $("agent-thread-kepala"), wadah = $("agent-thread-pesan");
+  if (!kepala || !wadah) return;
+  var s = slotById(agentAktifId);
+  /* Jaga composer dan posisi scroll thread saat auto-refresh. */
+  var dekatBawah = wadah.scrollHeight - wadah.scrollTop - wadah.clientHeight < 120;
+  var scrollLama = wadah.scrollTop;
+  if (!s) {
+    kepala.innerHTML = '<p class="redup">Pilih agent untuk mulai chat pribadi.</p>';
+    wadah.innerHTML = "";
+    return;
+  }
+  var ls = L.lastSeenAgent(s, state.pesan, state.quests);
+  var status = L.statusAgent(s, state.quests, ls);
+  kepala.innerHTML = avatarHTML(s, true) +
+    '<div><b>' + esc(s.nama) + (s.peran ? '<span class="badge-peran">' + esc(s.peran) + "</span>" : "") + "</b>" +
+    '<div class="last-seen"><span class="status-agent ' + kelasStatusAgent(status) + '">● ' + esc(status) +
+    "</span> • Terakhir terlihat: " +
+    (ls ? esc(L.waktuRelatif(ls)) + " • " + jam(ls) : "belum tercatat") + "</div></div>";
+  var daftar = pesanDM(s.id);
+  wadah.innerHTML = daftar.length ? daftar.map(function (m) {
+    var dm = L.parseDM(m.text);
+    var saya = m.sender === state.pengaturan.namaSaya;
+    var nama = saya ? state.pengaturan.namaSaya : (m.sender || s.nama);
+    return '<div class="baris-pesan' + (saya ? " saya" : "") + '">' +
+      (saya ? "" : avatarHTML(s, true)) +
+      '<div><div class="meta-pesan"><b>' + esc(nama) + '</b><span class="jam">' +
+      jam(m.createdAt) + '</span></div><div class="gelembung">' + esc(dm.isi) + "</div></div></div>";
+  }).join("") : '<div class="kartu"><p class="redup">Belum ada chat pribadi dengan ' + esc(s.nama) +
+    ". Tulis pesan pertamamu di bawah — pesan ini tidak tampil di room Muse Talk.</p></div>";
+  var kotak = $("agent-composer-teks");
+  if (kotak) kotak.placeholder = "Tulis pesan pribadi ke " + s.nama + "…";
+  if (dekatBawah) gulirThreadAgent(); else wadah.scrollTop = scrollLama;
+}
+function kirimDM() {
+  var s = slotById(agentAktifId);
+  var kotak = $("agent-composer-teks");
+  var isi = kotak.value.trim();
+  if (!s || !isi) return;
+  kotak.value = "";
+  var pesan = { id: uid(), sender: state.pengaturan.namaSaya, role: "Mastermind",
+    kind: "pesan", text: L.bungkusDM(s.id, isi), createdAt: Date.now() };
+  state.pesan.push(pesan);
+  simpanSemua(); renderAgent(); gulirThreadAgent();
+  if (!serverSiap()) {
+    toast("Pesan pribadi tersimpan lokal, belum terkirim ke server. Atur server di Pengaturan agar " +
+      s.nama + " bisa membacanya.");
+    return;
+  }
+  kirimPesanServer(pesan.sender, pesan.role, pesan.kind, pesan.text).then(function (hasil) {
+    if (hasil) toast("Pesan pribadi terkirim ke " + s.nama + ".");
+  });
+}
+$("btn-agent-kirim").addEventListener("click", kirimDM);
+$("agent-composer-teks").addEventListener("keydown", function (e) {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); kirimDM(); }
+});
+
+/* ---------- Token: dashboard monitoring (revisi 6) ---------- */
+function formatAngka(n) {
+  return String(Math.round(n || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+function renderToken() {
+  var ringkasan = $("ringkasan-token"), daftar = $("daftar-token");
+  if (!ringkasan || !daftar) return;
+  var statusEl = $("token-status-server");
+  if (statusEl) {
+    statusEl.textContent = serverSiap()
+      ? "Server sinkron: terhubung" + (sinkron.terakhirBerhasil
+          ? " • sinkron terakhir " + jamDetik(sinkron.terakhirBerhasil) : " • belum sinkron sesi ini")
+      : "Server sinkron: belum diatur (mode lokal).";
+  }
+  var perAgent = state.slots.map(function (s) {
+    return { slot: s, aktivitas: L.aktivitasToken(s, state.pesan, state.quests) };
+  });
+  var total = { hariIni: 0, tujuhHari: 0, total: 0 };
+  perAgent.forEach(function (x) {
+    total.hariIni += x.aktivitas.hariIni.token;
+    total.tujuhHari += x.aktivitas.tujuhHari.token;
+    total.total += x.aktivitas.total.token;
+  });
+  ringkasan.innerHTML = [
+    [state.slots.length, "Total agent"],
+    [state.quests.length, "Total quest"],
+    [state.pesan.filter(function (m) { return !L.adalahQuest(m.text); }).length, "Total pesan"],
+    ["±" + formatAngka(total.hariIni), "Estimasi token hari ini"],
+    ["±" + formatAngka(total.tujuhHari), "Estimasi token 7 hari"],
+    ["±" + formatAngka(total.total), "Estimasi token total"]
+  ].map(function (x, i) {
+    return '<div class="kotak" style="animation-delay:' + (i * 70) + 'ms"><b>' + x[0] +
+      "</b><span>" + x[1] + "</span></div>";
+  }).join("");
+  var maks = Math.max.apply(null, perAgent.map(function (x) {
+    return x.aktivitas.total.token;
+  }).concat([1]));
+  daftar.innerHTML = perAgent.length ? perAgent.map(function (x, i) {
+    var s = x.slot, a = x.aktivitas;
+    var manual = "";
+    if (s.batasToken > 0) {
+      var persen = Math.min(100, Math.round((s.tokenTerpakai || 0) / s.batasToken * 100));
+      manual = '<div class="token-manual"><div class="token-bar"><div class="token-isi' +
+        (persen >= 90 ? " kritis" : persen >= 70 ? " waspada" : "") +
+        '" style="width:' + persen + '%"></div></div>' +
+        '<p class="redup">Manual (usage Muse): ' + formatAngka(s.tokenTerpakai) + " / " +
+        formatAngka(s.batasToken) + " token (" + persen + "%) • sisa " +
+        formatAngka(Math.max(0, s.batasToken - (s.tokenTerpakai || 0))) +
+        (s.tokenReset ? " • reset " + esc(s.tokenReset) : "") + "</p></div>";
+    } else {
+      manual = '<p class="redup">Batas token manual belum diisi — isi lewat Edit slot di menu Akun untuk melihat persen dan sisa kuota.</p>';
+    }
+    return '<div class="kartu token-baris" style="animation-delay:' + (i * 60) + 'ms">' +
+      '<div class="token-kepala">' + avatarHTML(s, true) +
+      "<div><b>" + esc(s.nama) + (s.peran ? '<span class="badge-peran">' + esc(s.peran) + "</span>" : "") + "</b>" +
+      '<div class="last-seen">' + esc(L.statusAgent(s, state.quests,
+        L.lastSeenAgent(s, state.pesan, state.quests))) + "</div></div></div>" +
+      '<div class="token-grafik"><div class="token-batang" style="width:' +
+      Math.max(2, Math.round(a.total.token / maks * 100)) + '%"></div></div>' +
+      '<p class="redup">Estimasi aktivitas — hari ini ±' + formatAngka(a.hariIni.token) +
+      " token (" + a.hariIni.pesan + " pesan, " + a.hariIni.quest + " quest) • 7 hari ±" +
+      formatAngka(a.tujuhHari.token) + " • total ±" + formatAngka(a.total.token) +
+      " token (" + a.total.pesan + " pesan, " + a.total.quest + " quest)</p>" + manual + "</div>";
+  }).join("") : '<div class="kartu"><p class="redup">Belum ada slot agent.</p></div>';
+}
+
 /* ---------- Monitor ---------- */
 function renderMonitor() {
   var masuk = state.slots.filter(function (s) { return s.statusMasuk; }).length;
@@ -1089,11 +1307,22 @@ $("btn-quest-baru").addEventListener("click", function () { dialogQuest(null); }
 $("btn-quest-sync").addEventListener("click", function () { muatDariServer(); });
 $("btn-quest-hapus-semua").addEventListener("click", dialogHapusSemuaQuest);
 $("btn-monitor-sync").addEventListener("click", function () { muatDariServer(); });
+$("btn-agent-sync").addEventListener("click", function () { muatDariServer(); });
+$("btn-token-sync").addEventListener("click", function () { muatDariServer(); });
+/* Durasi sesi login berdetak tiap menit: hanya teks sesi yang
+   diperbarui, composer dan scroll tidak disentuh. */
+setInterval(function () {
+  document.querySelectorAll("[data-sesi-slot]").forEach(function (el) {
+    var s = slotById(el.dataset.sesiSlot);
+    if (s) el.textContent = L.teksSesi(s);
+  });
+  if (tabAktif === "agent") renderAgent();
+}, 60000);
 $("filter-agent").addEventListener("change", renderQuest);
 $("filter-status").addEventListener("change", renderQuest);
 
 function renderSemua() {
-  renderSlot(); renderQuest(); renderRoom(); renderMonitor(); dataOffice();
+  renderSlot(); renderQuest(); renderRoom(); renderMonitor(); renderAgent(); renderToken(); dataOffice();
 }
 /* Avatar slot dari proses utama Electron: gambar avatar akun Muse yang
    sedang login di jendela slot itu, sudah diperkecil jadi data URL. */
@@ -1106,7 +1335,10 @@ if (window.museGalaxy && window.museGalaxy.onAvatarSlot) {
     s.avatar = data.avatar;
     s.avatarDiperbarui = data.diambilPada || Date.now();
     s.statusMasuk = true;
-    if (baru) simpanSemua(), renderSlot(), renderRoom(), renderMonitor(), dataOffice();
+    var sesiBaru = catatSesiMasuk(s, "terpantau");
+    if (baru || sesiBaru) {
+      simpanSemua(); renderSlot(); renderRoom(); renderMonitor(); renderAgent(); renderToken(); dataOffice();
+    }
   });
   if (window.museGalaxy.onAvatarStatus) {
     window.museGalaxy.onAvatarStatus(function (data) {

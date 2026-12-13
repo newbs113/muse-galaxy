@@ -187,6 +187,132 @@
     return Math.min(60, Math.max(intervalDetik || 10, dasar));
   }
 
+
+  /* Chat pribadi per agent (revisi 6): pesan DM memakai penanda
+     [[MG-DM:<slotId>]] di awal teks, dikirim lewat server sinkron yang
+     sama. DM tidak tampil di room Muse Talk, hanya di thread agent
+     tujuan; balasan agent memakai penanda yang sama dengan sender nama
+     agent itu. Epoch bersih [[MG-BERSIH]] berlaku juga untuk DM. */
+  var AWAL_DM = "[[MG-DM:";
+  function bungkusDM(slotId, isi) {
+    return AWAL_DM + String(slotId || "").trim() + "]] " + String(isi || "");
+  }
+  function parseDM(teks) {
+    var s = teks == null ? "" : String(teks);
+    if (s.indexOf(AWAL_DM) !== 0) return null;
+    var tutup = s.indexOf("]]", AWAL_DM.length);
+    if (tutup < 0) return null;
+    var slotId = s.slice(AWAL_DM.length, tutup).trim();
+    if (!slotId) return null;
+    var isi = s.slice(tutup + 2);
+    if (isi.charAt(0) === " ") isi = isi.slice(1);
+    return { slotId: slotId, isi: isi };
+  }
+  function adalahDM(teks) { return !!parseDM(teks); }
+  function cocokPengirim(slot, pesan) {
+    if (!slot || !pesan) return false;
+    var pengirim = String(pesan.sender || "").trim().toLowerCase();
+    if (!pengirim) return false;
+    return pengirim === String(slot.nama || "").trim().toLowerCase() ||
+      (!!slot.peran && pengirim === String(slot.peran).trim().toLowerCase());
+  }
+  /* Last seen agent: aktivitas terakhir yang app ketahui — slot dibuka
+     (slot.terakhir), pesan server terakhir dari pengirim yang cocok
+     nama/peran slot (termasuk DM balasannya), dan quest terakhir slot
+     itu. 0 bila belum ada aktivitas tercatat. */
+  function lastSeenAgent(slot, pesan, quests) {
+    var maks = (slot && slot.terakhir) || 0;
+    (pesan || []).forEach(function (m) {
+      if (cocokPengirim(slot, m) && (m.createdAt || 0) > maks) maks = m.createdAt;
+    });
+    (quests || []).forEach(function (q) {
+      if (slot && q.slotId === slot.id) {
+        var t = Math.max(q.diubah || 0, q.dibuat || 0);
+        if (t > maks) maks = t;
+      }
+    });
+    return maks;
+  }
+  /* Status turunan jujur dari data yang app punya, bukan klaim online
+     real-time: Bekerja bila ada quest Antre/Dikerjakan atau flag
+     bekerja; Siap bila sudah masuk dan aktivitas <15 menit; Idle bila
+     sudah masuk tapi lebih lama; Belum masuk bila tidak statusMasuk. */
+  function statusAgent(slot, quests, lastSeen, sekarang) {
+    var aktif = (quests || []).some(function (q) {
+      return slot && q.slotId === slot.id &&
+        (q.status === "Antre" || q.status === "Dikerjakan");
+    });
+    if (aktif || (slot && slot.bekerja)) return "Bekerja";
+    if (!slot || !slot.statusMasuk) return "Belum masuk";
+    var kini = sekarang || Date.now();
+    return lastSeen && kini - lastSeen < 15 * 60000 ? "Siap" : "Idle";
+  }
+  function waktuRelatif(ts, sekarang) {
+    if (!ts) return "belum tercatat";
+    var selisih = Math.max(0, (sekarang || Date.now()) - ts);
+    if (selisih < 60000) return "baru saja";
+    var menit = Math.floor(selisih / 60000);
+    if (menit < 60) return menit + " mnt lalu";
+    var jamN = Math.floor(menit / 60);
+    if (jamN < 24) return jamN + " jam lalu";
+    return Math.floor(jamN / 24) + " hari lalu";
+  }
+  /* Estimasi token aktivitas: Muse tidak menyediakan API token per akun
+     ke app ini, jadi ini perkiraan kasar dari teks yang app punya
+     (pesan agent + DM + quest slot itu), ±4 karakter per token. Bukan
+     kuota resmi Muse. */
+  function estimasiToken(teks) {
+    var s = teks == null ? "" : String(teks);
+    return s ? Math.ceil(s.length / 4) : 0;
+  }
+  function aktivitasToken(slot, pesan, quests, sekarang) {
+    var kini = sekarang || Date.now();
+    var awalHari = new Date(kini); awalHari.setHours(0, 0, 0, 0);
+    var batas = { hariIni: awalHari.getTime(), tujuhHari: kini - 7 * 86400000, total: 0 };
+    var hasil = {};
+    Object.keys(batas).forEach(function (k) { hasil[k] = { token: 0, pesan: 0, quest: 0 }; });
+    function tambah(waktu, token, jenis) {
+      Object.keys(batas).forEach(function (k) {
+        if ((waktu || 0) >= batas[k]) { hasil[k].token += token; hasil[k][jenis]++; }
+      });
+    }
+    (pesan || []).forEach(function (m) {
+      var dm = parseDM(m.text);
+      var milik = cocokPengirim(slot, m) || (dm && slot && dm.slotId === slot.id);
+      if (!milik || adalahQuest(m.text) || adalahPenandaBersih(m.text)) return;
+      tambah(m.createdAt || 0, estimasiToken(dm ? dm.isi : parsePesan(m.text).isi), "pesan");
+    });
+    (quests || []).forEach(function (q) {
+      if (!slot || q.slotId !== slot.id) return;
+      tambah(q.diubah || q.dibuat || 0,
+        estimasiToken(q.judul) + estimasiToken(q.deskripsi), "quest");
+    });
+    return hasil;
+  }
+  function formatDurasi(ms) {
+    var menit = Math.max(0, Math.floor((ms || 0) / 60000));
+    var hari = Math.floor(menit / 1440), jamN = Math.floor((menit % 1440) / 60), m = menit % 60;
+    if (hari) return hari + "h " + jamN + "j " + m + "m";
+    if (jamN) return jamN + "j " + m + "m";
+    return m + "m";
+  }
+  function jamDuaDigit(ts) {
+    var d = new Date(ts);
+    return String(d.getHours()).padStart(2, "0") + "." + String(d.getMinutes()).padStart(2, "0");
+  }
+  /* Teks sesi login kartu Akun. masukSejak hanya dicatat saat app
+     benar-benar mengamati transisi masuk; slot lama yang sudah masuk
+     tapi belum tercatat tidak dikarang waktunya. */
+  function teksSesi(slot, sekarang) {
+    if (!slot || !slot.statusMasuk) return "Sesi login: belum masuk";
+    if (!slot.masukSejak) {
+      return "Sesi login: belum tercatat — tercatat mulai slot dibuka/ditandai berikutnya";
+    }
+    var label = slot.masukSumber === "terpantau" ? "terpantau sejak " : "sejak ";
+    return "Sesi login: " + label + jamDuaDigit(slot.masukSejak) +
+      " • durasi " + formatDurasi((sekarang || Date.now()) - slot.masukSejak);
+  }
+
   var api = { AWAL_POLLING: AWAL_POLLING, AWAL_SUARA: AWAL_SUARA, AWAL_BERSIH: AWAL_BERSIH,
     STATUS: STATUS, PRIORITAS: PRIORITAS,
     parsePesan: parsePesan, bungkusSaya: bungkusSaya, bungkusLampiran: bungkusLampiran,
@@ -194,7 +320,11 @@
     adalahQuest: adalahQuest, decodeQuest: decodeQuest, hitungSuara: hitungSuara, potong: potong,
     adalahPenandaBersih: adalahPenandaBersih, epochBersih: epochBersih,
     saringEpochBersih: saringEpochBersih, saringQuestEpoch: saringQuestEpoch,
-    gabungPesan: gabungPesan, tandaSinkron: tandaSinkron, jedaGagal: jedaGagal };
+    gabungPesan: gabungPesan, tandaSinkron: tandaSinkron, jedaGagal: jedaGagal,
+    AWAL_DM: AWAL_DM, bungkusDM: bungkusDM, parseDM: parseDM, adalahDM: adalahDM,
+    cocokPengirim: cocokPengirim, lastSeenAgent: lastSeenAgent, statusAgent: statusAgent,
+    waktuRelatif: waktuRelatif, estimasiToken: estimasiToken, aktivitasToken: aktivitasToken,
+    formatDurasi: formatDurasi, teksSesi: teksSesi };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.MuseLogic = api;
 })(typeof window !== "undefined" ? window : globalThis);
